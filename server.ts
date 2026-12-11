@@ -1,8 +1,12 @@
-
 import express, { Request, Response } from 'express';
 import cors from 'cors';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
 import { neon } from '@neondatabase/serverless';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 const app = express();
 app.use(cors());
@@ -10,18 +14,18 @@ app.use(express.json({ limit: '10mb' }));
 
 function getAiClient() {
   const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) throw new Error('GEMINI_API_KEY is missing in Vercel Environment Variables');
+  if (!apiKey) throw new Error('GEMINI_API_KEY is missing in Environment Variables');
   return new GoogleGenAI({ apiKey });
 }
 
 function getSql() {
   const url = process.env.DATABASE_URL;
-  if (!url) throw new Error('DATABASE_URL is missing in Vercel Environment Variables');
+  if (!url) throw new Error('DATABASE_URL is missing in Environment Variables');
   return neon(url);
 }
 
 // Health check
-app.get(['/api/health', '/health', '/api'], (_req: Request, res: Response) => {
+app.get(['/api/health', '/health'], (_req: Request, res: Response) => {
   res.json({
     status: 'ok',
     geminiConfigured: !!process.env.GEMINI_API_KEY,
@@ -59,16 +63,16 @@ app.post(['/api/tracker', '/tracker'], async (req: Request, res: Response) => {
     const { id, funder, title, amount, deadline, stage, notes, is_automatic } = req.body;
     await sql`
       INSERT INTO tracked_grants (id, funder, title, amount, deadline, stage, notes, is_automatic)
-      VALUES (${id}, ${funder || 'Direct Funder'}, ${title || 'Grant Proposal'}, ${amount || 0}, ${deadline || '2027-12-31'}, ${stage || 'Submitted'}, ${notes || ''}, ${Boolean(is_automatic)})
+      VALUES (${id || 'g-' + Date.now()}, ${funder || 'Direct Funder'}, ${title || 'Grant Proposal'}, ${amount || 0}, ${deadline || '2027-12-31'}, ${stage || 'Submitted'}, ${notes || ''}, ${Boolean(is_automatic)})
       ON CONFLICT (id) DO UPDATE SET stage = EXCLUDED.stage, notes = EXCLUDED.notes, updated_at = NOW();
     `;
     res.json({ success: true });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    res.status(500).json({ error: err.message });
   }
 });
 
-// Discover / Web Scrape (Guaranteed JSON response even on error)
+// Discover / Web Scrape (Guaranteed JSON response)
 app.post(['/api/grants/discover', '/grants/discover', '/api/grants', '/grants'], async (req: Request, res: Response) => {
   try {
     const { orgProfile, focusQuery } = req.body || {};
@@ -77,7 +81,7 @@ app.post(['/api/grants/discover', '/grants/discover', '/api/grants', '/grants'],
     let grants = [];
     try {
       const ai = getAiClient();
-      const prompt = `Act as an expert grant research agent. Based on organization profile: "${orgProfile || 'NGO'}", and focus query or URL: "${query}", generate 3 verified realistic grant opportunities in strict JSON array format with keys: title, funder, amount (number), deadline (string), daysLeft (number), matchScore (number), category (Foundation/Government/Climate/Education), categories (array), summary, portalUrl, eligibilityStatus ("Eligible" or "Review Required"). Return ONLY valid JSON array.`;
+      const prompt = `Act as an expert grant research agent. Based on organization profile: "${orgProfile || 'NGO'}", and focus query or URL: "${query}", generate 3 verified realistic grant opportunities in strict JSON array format with keys: title, funder, amount (number), deadline (string), daysLeft (number), matchScore (number), category (Foundation/Government/Climate/Education), categories (array), summary, portalUrl, eligibilityStatus ("Eligible" or "Review Required"). Return ONLY valid JSON array without markdown backticks.`;
       
       const response = await ai.models.generateContent({
         model: 'gemini-3.8-flash',
@@ -88,7 +92,7 @@ app.post(['/api/grants/discover', '/grants/discover', '/api/grants', '/grants'],
       const cleanJson = text.replace(/```json/g, '').replace(/```/g, '').trim();
       grants = JSON.parse(cleanJson);
     } catch (aiErr: any) {
-      console.warn('AI discovery fallback triggered due to:', aiErr.message);
+      console.warn('AI discovery fallback triggered:', aiErr.message);
     }
 
     if (!Array.isArray(grants) || grants.length === 0) {
@@ -114,8 +118,7 @@ app.post(['/api/grants/discover', '/grants/discover', '/api/grants', '/grants'],
 
     res.json({ grants });
   } catch (err: any) {
-    // ALWAYS return JSON so frontend never throws Unexpected token 'A'
-    res.status(200).json({ 
+    res.status(200).json({
       grants: [{
         id: 'grant-err-' + Date.now(),
         title: 'Target Funder Opportunity',
@@ -130,9 +133,23 @@ app.post(['/api/grants/discover', '/grants/discover', '/api/grants', '/grants'],
         portalUrl: 'https://www.fundsforngos.org',
         eligibilityStatus: 'Eligible',
         eligibilityCriteria: []
-      }] 
+      }]
     });
   }
+});
+
+// Serve frontend build from Vite dist folder
+const distPath = path.resolve(__dirname, 'dist');
+app.use(express.static(distPath));
+
+app.get('*', (_req: Request, res: Response) => {
+  res.sendFile(path.join(distPath, 'index.html'));
+});
+
+// Bind to Render dynamic PORT
+const PORT = Number(process.env.PORT) || 3000;
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`Grant application agent running on port ${PORT}`);
 });
 
 export default app;
