@@ -1776,4 +1776,3 @@ The total investment of $${ctx.budget.toLocaleString()} USD strictly respects th
     </div>
   );
 };
-```
