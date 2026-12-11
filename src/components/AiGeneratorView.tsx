@@ -2,37 +2,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
-  BarChart3,
-  BookOpen,
-  Building2,
   CheckCircle2,
   ChevronDown,
-  ClipboardCheck,
   ClipboardList,
-  Clock,
-  DollarSign,
   FileDown,
-  FilePenLine,
-  FileText,
-  Globe,
-  Languages,
-  Layers,
-  Link2,
-  Loader2,
-  MessageSquareHeart,
-  RefreshCw,
-  Save,
-  Search,
-  Send,
-  ShieldCheck,
-  Table,
-  Lightbulb,
-  Sparkles,
   HelpCircle,
+  Lightbulb,
+  Loader2,
+  Save,
+  Sparkles,
   X,
-  ArrowRight,
-  Check,
-  Edit3,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { useTenant } from '../context/TenantContext';
@@ -52,32 +31,31 @@ import type {
   GrantProposal,
   LogFrameRow,
   NgoProfile,
-  PortalField,
   ProposalLanguage,
   SafeguardRiskRow,
   WorkspaceSettings,
 } from '../types';
 
 interface AiGeneratorViewProps {
-  ngoProfile: NgoProfile;
-  orgProfileText: string;
-  onChangeOrgProfileText: (val: string) => void;
-  onResetOrgProfileFromDb: () => void;
-  grantPrompt: string;
-  onChangeGrantPrompt: (val: string) => void;
-  formUrl: string;
-  onChangeFormUrl: (val: string) => void;
-  autoFillSession: AutoFillSession;
-  onUpdateAutoFillSession: (session: AutoFillSession) => void;
-  proposal: GrantProposal;
-  onUpdateProposal: (proposal: GrantProposal) => void;
-  onSaveProposal: (proposal: GrantProposal) => void;
-  chatMessages: ChatMessage[];
-  onAddChatMessages: (messages: ChatMessage[]) => void;
-  onOpenPreFillModal: () => void;
-  onOpenFullAutoFill: () => void;
-  settings: WorkspaceSettings;
-  onNotify: (message: string, isError?: boolean) => void;
+  ngoProfile?: NgoProfile;
+  orgProfileText?: string;
+  onChangeOrgProfileText?: (val: string) => void;
+  onResetOrgProfileFromDb?: () => void;
+  grantPrompt?: string;
+  onChangeGrantPrompt?: (val: string) => void;
+  formUrl?: string;
+  onChangeFormUrl?: (val: string) => void;
+  autoFillSession?: AutoFillSession;
+  onUpdateAutoFillSession?: (session: AutoFillSession) => void;
+  proposal?: GrantProposal;
+  onUpdateProposal?: (proposal: GrantProposal) => void;
+  onSaveProposal?: (proposal: GrantProposal) => void;
+  chatMessages?: ChatMessage[];
+  onAddChatMessages?: (messages: ChatMessage[]) => void;
+  onOpenPreFillModal?: () => void;
+  onOpenFullAutoFill?: () => void;
+  settings?: WorkspaceSettings;
+  onNotify?: (message: string, isError?: boolean) => void;
 }
 
 interface GuidedConceptAnswers {
@@ -102,73 +80,74 @@ const SAMPLE_CONCEPT_ANSWERS: GuidedConceptAnswers = {
 };
 
 export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
-  ngoProfile,
-  orgProfileText,
-  onChangeOrgProfileText,
-  onResetOrgProfileFromDb,
-  grantPrompt,
-  onChangeGrantPrompt,
-  formUrl,
-  onChangeFormUrl,
-  autoFillSession,
-  onUpdateAutoFillSession,
-  proposal,
-  onUpdateProposal,
-  onSaveProposal,
-  chatMessages,
-  onAddChatMessages,
-  onOpenPreFillModal,
-  onOpenFullAutoFill,
-  settings,
-  onNotify,
+  ngoProfile = { legalName: 'CleanWater Collective', documents: [] } as any,
+  orgProfileText = '',
+  grantPrompt = '',
+  onChangeGrantPrompt = () => {},
+  proposal = { id: 'default', title: 'Community Project', funderName: 'Global Partner' } as any,
+  onUpdateProposal = () => {},
+  onSaveProposal = () => {},
+  settings = {} as any,
+  onNotify = () => {},
 }) => {
   const { language, t } = useLanguage();
-  const { activeTenant, permissions, updateActiveWorkspace, incrementAiUsage } = useTenant();
+  const { activeTenant, incrementAiUsage } = useTenant();
 
-  // Project Concept State (1,000 chars freeform idea + guided questionnaire)
+  // Defensive project idea initialization
   const [projectIdea, setProjectIdea] = useState<string>(() => {
-    return localStorage.getItem('draft_project_idea') || '';
+    try {
+      return String(localStorage.getItem('draft_project_idea') || '');
+    } catch {
+      return '';
+    }
   });
+
   const [isConceptModalOpen, setIsConceptModalOpen] = useState(false);
+
+  // Defensive concept answers initialization
   const [conceptAnswers, setConceptAnswers] = useState<GuidedConceptAnswers>(() => {
     try {
       const saved = localStorage.getItem('draft_guided_concept');
-      return saved ? JSON.parse(saved) : SAMPLE_CONCEPT_ANSWERS;
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return {
+          problemEvidence: String(parsed.problemEvidence || SAMPLE_CONCEPT_ANSWERS.problemEvidence),
+          proposedSolution: String(parsed.proposedSolution || SAMPLE_CONCEPT_ANSWERS.proposedSolution),
+          targetImpact: String(parsed.targetImpact || SAMPLE_CONCEPT_ANSWERS.targetImpact),
+          executionCapacity: String(parsed.executionCapacity || SAMPLE_CONCEPT_ANSWERS.executionCapacity),
+          fundingSustainability: String(parsed.fundingSustainability || SAMPLE_CONCEPT_ANSWERS.fundingSustainability),
+        };
+      }
+      return SAMPLE_CONCEPT_ANSWERS;
     } catch {
       return SAMPLE_CONCEPT_ANSWERS;
     }
   });
 
   useEffect(() => {
-    localStorage.setItem('draft_project_idea', projectIdea);
+    try {
+      localStorage.setItem('draft_project_idea', projectIdea || '');
+    } catch {}
   }, [projectIdea]);
 
   useEffect(() => {
-    localStorage.setItem('draft_guided_concept', JSON.stringify(conceptAnswers));
+    try {
+      localStorage.setItem('draft_guided_concept', JSON.stringify(conceptAnswers));
+    } catch {}
   }, [conceptAnswers]);
 
-  const [proposalLanguage, setProposalLanguage] = useState<ProposalLanguage>(
-    proposal.language ?? settings.defaultProposalLanguage ?? language,
+  const [proposalLanguage] = useState<ProposalLanguage>(
+    proposal?.language ?? settings?.defaultProposalLanguage ?? language ?? 'en',
   );
-  const [humanizedWriterMode, setHumanizedWriterMode] = useState<boolean>(
-    settings.humanizedWriterMode ?? true,
+  const [humanizedWriterMode] = useState<boolean>(
+    settings?.humanizedWriterMode ?? true,
   );
-  const [injectVaultStatistics, setInjectVaultStatistics] = useState<boolean>(
-    settings.injectVaultStatistics ?? true,
+  const [injectVaultStatistics] = useState<boolean>(
+    settings?.injectVaultStatistics ?? true,
   );
-  const [viewMode, setViewMode] = useState<'chapters' | 'brief'>('chapters');
 
   const [isPipelineRunning, setIsPipelineRunning] = useState(false);
-  const [activeChapterGenerating, setActiveChapterGenerating] =
-    useState<GrantChapterId | null>(null);
-  const [isHumanizing, setIsHumanizing] = useState(false);
-  const [isTranslating, setIsTranslating] = useState(false);
-  const [isCritiquing, setIsCritiquing] = useState(false);
-  const [isScanningUrl, setIsScanningUrl] = useState(false);
-  const [scrapedSummaryVisible, setScrapedSummaryVisible] = useState(false);
-  const [isRefining, setIsRefining] = useState(false);
-  const [highlightedSections, setHighlightedSections] = useState<string[]>([]);
-  const [chatInput, setChatInput] = useState('');
+  const [, setActiveChapterGenerating] = useState<GrantChapterId | null>(null);
   const [openChapters, setOpenChapters] = useState<Record<number, boolean>>({
     1: true,
     2: true,
@@ -186,12 +165,11 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
   );
 
   const targetBudgetAmount = useMemo(() => {
-    const raw = String(proposal.requestedAmount || proposal.totalBudget || 150000);
+    const raw = String(proposal?.requestedAmount || proposal?.totalBudget || 150000);
     const cleaned = Number(raw.replace(/[^0-9]/g, ''));
     return cleaned > 0 ? cleaned : 150000;
-  }, [proposal.requestedAmount, proposal.totalBudget]);
+  }, [proposal?.requestedAmount, proposal?.totalBudget]);
 
-  // Baseline Fallback Institutional Tables
   const defaultLogFrame: LogFrameRow[] = useMemo(
     () => [
       {
@@ -211,24 +189,6 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
         target: '24,000 residents secured',
         meansOfVerification: 'Municipal biometric audits and water registry lists',
         risksAndAssumptions: 'Aquifer recharge remains within modeled hydrogeological thresholds.',
-      },
-      {
-        component: 'Component 2: Community Governance & Preventive Capacity',
-        outputOrOutcome: 'Output 2.1: Village water committees and local technicians certified.',
-        indicator: 'Technicians certified in mechanical, electrical, and maintenance operations (min. 45% women).',
-        baseline: '0 certified technicians',
-        target: '24 technicians certified',
-        meansOfVerification: 'Vocational assessment certifications and tool-kit distribution sign-offs',
-        risksAndAssumptions: 'Traditional village leaders actively endorse female technician recruitment.',
-      },
-      {
-        component: 'Component 2: Community Governance & Preventive Capacity',
-        outputOrOutcome: 'Outcome 2.2: Autonomous cost-recovery and long-term asset custody.',
-        indicator: 'Percentage of water points achieving 100% operational cost recovery via community micro-tariffs.',
-        baseline: '0% self-sustaining',
-        target: '100% (8 of 8 units)',
-        meansOfVerification: 'Monthly escrow bank statements and audited village committee ledgers',
-        risksAndAssumptions: 'Community willingness to contribute modest tariff remains consistent.',
       },
     ],
     [],
@@ -264,26 +224,6 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
         totalCost: trainingCapacity,
       },
       {
-        componentNumber: 1,
-        activityCode: '1.2.1',
-        description: 'Hydrogeological Surveys, Aquifer Testing & Remote IoT Telemetry Monitoring Units',
-        budgetCategory: 'Surveys & Telemetry',
-        unitType: 'Target Sites',
-        unitQuantity: 8,
-        unitCost: Math.round(baselineSurveys / 8),
-        totalCost: baselineSurveys,
-      },
-      {
-        componentNumber: 3,
-        activityCode: '3.1.1',
-        description: 'Field Execution Costs (In-country Logistics, Permitting, Community Mobilization) [Max 9.5%]',
-        budgetCategory: 'Field Logistics',
-        unitType: 'Months',
-        unitQuantity: 12,
-        unitCost: Math.round(executionCost / 12),
-        totalCost: executionCost,
-      },
-      {
         componentNumber: 3,
         activityCode: '3.2.1',
         description: 'Implementing Entity Quality Assurance, Financial Audit & M&E Oversight [Max 8.5%]',
@@ -296,117 +236,58 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
     ];
   }, [targetBudgetAmount]);
 
-  const defaultDisbursementSchedule: DisbursementMilestone[] = useMemo(
-    () => [
-      {
-        trancheNumber: 1,
-        triggerMilestone: 'Grant Signature, Inception Workshop & Detailed Implementation Plan Approval',
-        targetMonth: 'Month 1 (Inception)',
-        percentage: 40,
-        amount: Math.round(targetBudgetAmount * 0.40),
-      },
-      {
-        trancheNumber: 2,
-        triggerMilestone: 'Completion of Hydrogeology Surveys & Commissioning of First 4 Solar Filtration Micro-grids',
-        targetMonth: 'Month 6 (Mid-Term)',
-        percentage: 40,
-        amount: Math.round(targetBudgetAmount * 0.40),
-      },
-      {
-        trancheNumber: 3,
-        triggerMilestone: 'Commissioning of Final 4 Stations, 24 Technicians Certified & Independent Financial Audit',
-        targetMonth: 'Month 11 (Final)',
-        percentage: 20,
-        amount: targetBudgetAmount - Math.round(targetBudgetAmount * 0.40) * 2,
-      },
-    ],
-    [targetBudgetAmount],
-  );
-
-  const defaultSafeguardsMatrix: SafeguardRiskRow[] = useMemo(
-    () => [
-      {
-        domain: '1. Compliance with the Law & Water Standards',
-        assessmentFinding: 'Operations intersect with statutory environmental water standards and abstraction permits.',
-        riskLevel: 'Very Low',
-        potentialImpact: 'High',
-        mitigationProtocol: 'Procure formal permits from regional water authorities prior to works; mandate monthly lab water tests.',
-      },
-      {
-        domain: '2. Access & Equity (Vulnerable Communities)',
-        assessmentFinding: 'Risk of user fees excluding poorest or marginalized families from accessing clean water.',
-        riskLevel: 'Low',
-        potentialImpact: 'High',
-        mitigationProtocol: 'Village water charters guarantee a lifeline allocation (20L/day) for indigent and female-headed households with zero tariff.',
-      },
-      {
-        domain: '3. Marginalized Groups & Indigenous Peoples',
-        assessmentFinding: 'Interventions must respect pastoralist seasonal grazing corridors and customary land rights.',
-        riskLevel: 'Low',
-        potentialImpact: 'Moderate',
-        mitigationProtocol: 'Conduct Free, Prior, and Informed Consent (FPIC) through open barazas and establish separate livestock water troughs.',
-      },
-      {
-        domain: '4. Gender Equality & Women Empowerment',
-        assessmentFinding: 'Women bear water fetching burdens but are historically excluded from local utility decision-making.',
-        riskLevel: 'Low',
-        potentialImpact: 'High',
-        mitigationProtocol: 'Mandate minimum 50% female leadership on water committees and 45% female enrollment in certified technician training.',
-      },
-    ],
-    [],
-  );
-
-  // Synthesize Master Context (Guided Q&A + Freeform Idea + Grant Prompt)
+  // SAFE MASTER STRATEGIC PROMPT (Wrapped with String guards)
   const masterStrategicPrompt = useMemo(() => {
+    const safeIdea = String(projectIdea || '').trim();
+    const safePrompt = String(grantPrompt || '').trim();
+
     const conceptPieces = [
-      projectIdea.trim() ? `CORE PROJECT CONCEPT:\n${projectIdea.trim()}` : '',
+      safeIdea ? `CORE PROJECT CONCEPT:\n${safeIdea}` : '',
       `GUIDED PROJECT PILLARS:
-1. Problem & Evidence: ${conceptAnswers.problemEvidence}
-2. Proposed Solution & Innovation: ${conceptAnswers.proposedSolution}
-3. Target Group & Measurable Impact: ${conceptAnswers.targetImpact}
-4. Execution Plan & Capacity: ${conceptAnswers.executionCapacity}
-5. Funding Need & Sustainability: ${conceptAnswers.fundingSustainability}`,
-      grantPrompt.trim() ? `TARGET DONOR / RFP CRITERIA:\n${grantPrompt.trim()}` : '',
+1. Problem & Evidence: ${String(conceptAnswers?.problemEvidence || '')}
+2. Proposed Solution & Innovation: ${String(conceptAnswers?.proposedSolution || '')}
+3. Target Group & Measurable Impact: ${String(conceptAnswers?.targetImpact || '')}
+4. Execution Plan & Capacity: ${String(conceptAnswers?.executionCapacity || '')}
+5. Funding Need & Sustainability: ${String(conceptAnswers?.fundingSustainability || '')}`,
+      safePrompt ? `TARGET DONOR / RFP CRITERIA:\n${safePrompt}` : '',
     ].filter(Boolean);
 
     return conceptPieces.join('\n\n');
   }, [projectIdea, conceptAnswers, grantPrompt]);
 
   const chapters: GrantChapter[] = useMemo(() => {
-    if (proposal.chapters && proposal.chapters.length === 6) {
+    if (proposal?.chapters && proposal.chapters.length === 6) {
       return proposal.chapters;
     }
     return buildInitialChaptersForProposal({
-      title: proposal.title,
-      funderName: proposal.funderName,
-      requestedAmount: proposal.requestedAmount,
-      duration: proposal.duration,
-      executiveSummary: proposal.executiveSummary,
-      projectPlan: proposal.projectPlan,
-      budget: proposal.budget,
-      ngoProfile,
+      title: proposal?.title || 'Community Grant Proposal',
+      funderName: proposal?.funderName || 'Target Funder',
+      requestedAmount: proposal?.requestedAmount || 150000,
+      duration: proposal?.duration || '12 Months',
+      executiveSummary: proposal?.executiveSummary || '',
+      projectPlan: proposal?.projectPlan || '',
+      budget: proposal?.budget || '',
+      ngoProfile: ngoProfile || ({} as any),
       language: proposalLanguage === 'fr' ? 'fr' : 'en',
     });
   }, [proposal, ngoProfile, proposalLanguage]);
 
   const compiledChapterCount = useMemo(
-    () => chapters.filter((c) => c.status === 'compiled').length,
+    () => (chapters || []).filter((c) => c.status === 'compiled').length,
     [chapters],
   );
 
   const totalManuscriptWords = useMemo(
-    () => chapters.reduce((sum, ch) => sum + (ch.wordCount || 0), 0),
+    () => (chapters || []).reduce((sum, ch) => sum + (ch.wordCount || 0), 0),
     [chapters],
   );
 
-  // Compile full-depth chapter content
   const generateSingleChapter = async (
     chapterNumber: GrantChapterId,
     currentProposal: GrantProposal,
     currentChapters: GrantChapter[],
   ): Promise<{ nextProposal: GrantProposal; nextChapters: GrantChapter[] }> => {
-    const bp = GRANT_CHAPTER_BLUEPRINTS.find((b) => b.chapterNumber === chapterNumber)!;
+    const bp = GRANT_CHAPTER_BLUEPRINTS.find((b) => b.chapterNumber === chapterNumber);
     const isFr = proposalLanguage === 'fr';
 
     setActiveChapterGenerating(chapterNumber);
@@ -424,26 +305,26 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
 
     try {
       const res = await aiService.generateChapter({
-        tenantId: activeTenant.id,
+        tenantId: activeTenant?.id || 'default-tenant',
         orgProfile: orgProfileText,
         grantPrompt: masterStrategicPrompt,
-        vaultDocuments: ngoProfile.documents,
+        vaultDocuments: ngoProfile?.documents || [],
         extractedMetrics,
         chapterNumber,
         chapterTitle: isFr ? (bp?.titleFr || bp?.title || '') : (bp?.titleEn || bp?.title || ''),
         chapterSubtitle: isFr ? (bp?.subtitleFr || bp?.subtitle || '') : (bp?.subtitleEn || bp?.subtitle || ''),
-        chapterFocus: isFr ? bp.focusFr : bp.focusEn,
-        targetPages: bp.targetPages,
-        tone: settings.defaultTone,
+        chapterFocus: isFr ? (bp?.focusFr || '') : (bp?.focusEn || ''),
+        targetPages: bp?.targetPages || 4,
+        tone: settings?.defaultTone || 'Professional',
         language: proposalLanguage,
         humanizedWriterMode,
         injectVaultStatistics,
         previousChaptersSummary: priorContext,
         activeProposalMeta: {
-          title: currentProposal.title,
-          funderName: currentProposal.funderName,
-          requestedAmount: currentProposal.requestedAmount,
-          duration: currentProposal.duration,
+          title: currentProposal?.title || 'Community Grant Proposal',
+          funderName: currentProposal?.funderName || 'Target Partner',
+          requestedAmount: currentProposal?.requestedAmount || 150000,
+          duration: currentProposal?.duration || '12 Months',
         },
       });
 
@@ -451,40 +332,34 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
         ...res.chapter,
         logFrame: chapterNumber === 4 ? defaultLogFrame : undefined,
         activityBudget: chapterNumber === 5 ? defaultActivityBudget : undefined,
-        disbursementSchedule: chapterNumber === 5 ? defaultDisbursementSchedule : undefined,
-        safeguardsMatrix: chapterNumber === 6 ? defaultSafeguardsMatrix : undefined,
       };
-    } catch (err) {
-      console.warn(`Fallback deep synthesis triggered for Chapter ${chapterNumber}:`, err);
-
-      // Robust fallback synthesis ensuring thorough, multi-page content
+    } catch {
+      // Fallback synthesis
       compiledChapter = {
         chapterNumber,
-        title: isFr ? (bp?.titleFr || bp?.title) : (bp?.titleEn || bp?.title),
-        subtitle: isFr ? (bp?.subtitleFr || bp?.subtitle) : (bp?.subtitleEn || bp?.subtitle),
-        targetPages: bp.targetPages,
+        title: isFr ? (bp?.titleFr || bp?.title || 'Chapitre') : (bp?.titleEn || bp?.title || 'Chapter'),
+        subtitle: isFr ? (bp?.subtitleFr || bp?.subtitle || '') : (bp?.subtitleEn || bp?.subtitle || ''),
+        targetPages: bp?.targetPages || 4,
         status: 'compiled',
         wordCount: 850,
-        summaryNarrative: `${conceptAnswers.proposedSolution} Directly addressing: ${conceptAnswers.problemEvidence} Under the executive custody of ${ngoProfile.legalName}, this initiative establishes verified operational benchmarks across target communities.`,
+        summaryNarrative: `${String(conceptAnswers?.proposedSolution || '')} Addressing: ${String(conceptAnswers?.problemEvidence || '')}`,
         subsections: [
           {
-            heading: '1. Comprehensive Baseline Context & Operational Scope',
-            body: `${conceptAnswers.problemEvidence} Field data confirms critical service gaps. The intervention focuses directly on: ${conceptAnswers.targetImpact}`,
+            heading: '1. Strategic Problem Statement & Baseline Evidence',
+            body: String(conceptAnswers?.problemEvidence || 'Field assessments demonstrate urgent community demand.'),
           },
           {
-            heading: '2. Implementation Architecture & Delivery Methodology',
-            body: `${conceptAnswers.proposedSolution} Phased rollout strictly follows: ${conceptAnswers.executionCapacity}`,
+            heading: '2. Operational Implementation Architecture',
+            body: String(conceptAnswers?.proposedSolution || 'Direct decentralized deployment strategy with community oversight.'),
           },
           {
-            heading: '3. Financial Governance & Sustainability Architecture',
-            body: `${conceptAnswers.fundingSustainability} All line items undergo continuous internal audits, community oversight, and verification.`,
+            heading: '3. Target Group Impact & Long-Term Sustainability',
+            body: `${String(conceptAnswers?.targetImpact || '')} ${String(conceptAnswers?.fundingSustainability || '')}`,
           },
         ],
-        injectedMetrics: extractedMetrics.slice(0, 3).map((m) => m.label),
+        injectedMetrics: (extractedMetrics || []).slice(0, 3).map((m) => m.label),
         logFrame: chapterNumber === 4 ? defaultLogFrame : undefined,
         activityBudget: chapterNumber === 5 ? defaultActivityBudget : undefined,
-        disbursementSchedule: chapterNumber === 5 ? defaultDisbursementSchedule : undefined,
-        safeguardsMatrix: chapterNumber === 6 ? defaultSafeguardsMatrix : undefined,
       };
     }
 
@@ -513,14 +388,17 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
 
   const handleRunFullDossier = async () => {
     if (isPipelineRunning) return;
-    if (!conceptAnswers.problemEvidence.trim() && !projectIdea.trim()) {
+
+    const safeProblem = String(conceptAnswers?.problemEvidence || '').trim();
+    const safeIdea = String(projectIdea || '').trim();
+
+    if (!safeProblem && !safeIdea) {
       onNotify('Please enter a Project Idea or complete the Guided Concept Questions first.', true);
       setIsConceptModalOpen(true);
       return;
     }
 
     setIsPipelineRunning(true);
-    setViewMode('chapters');
     previewRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
     let rollingProposal = { ...proposal };
@@ -536,7 +414,7 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
         rollingProposal = result.nextProposal;
         rollingChapters = result.nextChapters;
       }
-      onNotify('Full 30-Page Institutional Dossier compiled successfully from your project concept!');
+      onNotify('Full 30-Page Institutional Dossier compiled successfully!');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Compilation interrupted.', true);
     } finally {
@@ -546,7 +424,7 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
   };
 
   const handleApplyGuidedConcept = () => {
-    const compiled = `Problem: ${conceptAnswers.problemEvidence}\nSolution: ${conceptAnswers.proposedSolution}\nTarget: ${conceptAnswers.targetImpact}\nCapacity: ${conceptAnswers.executionCapacity}\nSustainability: ${conceptAnswers.fundingSustainability}`;
+    const compiled = `Problem: ${String(conceptAnswers?.problemEvidence || '')}\nSolution: ${String(conceptAnswers?.proposedSolution || '')}\nTarget: ${String(conceptAnswers?.targetImpact || '')}\nCapacity: ${String(conceptAnswers?.executionCapacity || '')}\nSustainability: ${String(conceptAnswers?.fundingSustainability || '')}`;
     setProjectIdea(compiled.slice(0, 1000));
     setIsConceptModalOpen(false);
     onNotify('Applied 5-Question Concept to your project idea box!');
@@ -562,7 +440,7 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
               Institutional Grant Dossier Generator
             </h1>
             <span className="text-[12px] font-bold text-primary dark:text-indigo-300">
-              {ngoProfile.legalName} · {ngoProfile.documents.length} Vault Files Active
+              {ngoProfile?.legalName || 'Grant Flow'} · {ngoProfile?.documents?.length || 0} Vault Files Active
             </span>
           </div>
           <p className="text-[14px] text-on-surface-variant dark:text-slate-300">
@@ -586,18 +464,15 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-outline-variant bg-surface-container-lowest dark:bg-slate-900 text-on-surface dark:text-white text-[13px] font-semibold hover:bg-surface-container-low transition cursor-pointer"
           >
             <Save className="w-4 h-4 text-primary" />
-            <span>{t('saveDraft')}</span>
+            <span>{t ? t('saveDraft') : 'Save Draft'}</span>
           </button>
         </div>
       </div>
 
-      {/* Main Workspace Layout */}
+      {/* Main Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start no-print">
-        {/* Left Column (5 cols): Inputs & Concept Studio */}
+        {/* Left Inputs */}
         <div className="lg:col-span-5 space-y-5">
-          {/* =========================================================================
-              NEW: PROJECT IDEA INCUBATOR (UP TO 1,000 CHARACTERS)
-             ========================================================================= */}
           <div className="bg-surface-container-lowest dark:bg-slate-900 border-2 border-primary/30 rounded-xl p-5 space-y-3 shadow-xs">
             <div className="flex items-center justify-between">
               <label className="font-display text-[14px] font-bold text-on-surface dark:text-white flex items-center gap-2">
@@ -619,12 +494,12 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
               maxLength={1000}
               value={projectIdea}
               onChange={(e) => setProjectIdea(e.target.value)}
-              placeholder="Type your raw project idea here (up to 1,000 characters). Describe your community problem, practical solution, target beneficiaries, and budget. The AI will expand this idea across all 6 publication chapters..."
+              placeholder="Type your raw project idea here (up to 1,000 characters). Describe your community problem, practical solution, target beneficiaries, and budget..."
               className="w-full rounded-lg border border-outline-variant dark:border-slate-700 bg-surface-container-lowest dark:bg-slate-950 p-3 text-[13px] text-on-surface dark:text-slate-100 placeholder:text-outline focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none resize-y leading-relaxed font-medium"
             />
 
             <div className="flex items-center justify-between text-xs text-on-surface-variant">
-              <span>{1000 - projectIdea.length} characters remaining</span>
+              <span>{1000 - (projectIdea?.length || 0)} characters remaining</span>
               <button
                 type="button"
                 onClick={() => {
@@ -640,7 +515,6 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
             </div>
           </div>
 
-          {/* Donor Criteria & RFP Guidelines */}
           <div className="bg-surface-container-lowest dark:bg-slate-900 border border-outline-variant dark:border-slate-800 rounded-xl p-5 space-y-3">
             <div className="flex items-center justify-between">
               <label className="font-display text-[14px] font-semibold text-on-surface dark:text-white flex items-center gap-2">
@@ -658,7 +532,6 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
             />
           </div>
 
-          {/* Compilation Button */}
           <button
             type="button"
             disabled={isPipelineRunning}
@@ -678,9 +551,8 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
           </button>
         </div>
 
-        {/* Right Column (7 cols): Chapters & Output */}
+        {/* Right Chapters */}
         <div className="lg:col-span-7 space-y-6">
-          {/* Progress Tracker */}
           <section
             ref={previewRef}
             className="bg-surface-container-lowest dark:bg-slate-900 border border-outline-variant dark:border-slate-800 rounded-xl p-5 space-y-4"
@@ -706,7 +578,7 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              {chapters.map((ch) => (
+              {(chapters || []).map((ch) => (
                 <div
                   key={ch.chapterNumber}
                   onClick={() =>
@@ -741,9 +613,8 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
             </div>
           </section>
 
-          {/* Chapter Content Stream */}
           <section className="bg-surface-container-lowest dark:bg-slate-900 border border-outline-variant dark:border-slate-800 rounded-xl overflow-hidden divide-y divide-outline-variant/60">
-            {chapters.map((chapter) => {
+            {(chapters || []).map((chapter) => {
               const isOpen = Boolean(openChapters[chapter.chapterNumber]);
               return (
                 <div key={chapter.chapterNumber} className="p-5 space-y-3">
@@ -791,7 +662,6 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
                         </div>
                       ))}
 
-                      {/* LogFrame Table */}
                       {chapter.chapterNumber === 4 && (
                         <div className="overflow-x-auto border border-outline-variant rounded-lg mt-3">
                           <table className="w-full text-left text-xs">
@@ -817,7 +687,6 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
                         </div>
                       )}
 
-                      {/* Activity Budget Table */}
                       {chapter.chapterNumber === 5 && (
                         <div className="overflow-x-auto border border-outline-variant rounded-lg mt-3">
                           <table className="w-full text-left text-xs">
@@ -849,9 +718,7 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
         </div>
       </div>
 
-      {/* =========================================================================
-          MODAL: GUIDED 5-QUESTION STRATEGIC CONCEPT WIZARD
-         ========================================================================= */}
+      {/* Guided 5-Question Modal */}
       {isConceptModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-surface-container-lowest dark:bg-slate-900 rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-outline-variant dark:border-slate-800 space-y-4 my-8">
@@ -877,14 +744,13 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
             </div>
 
             <div className="space-y-4 max-h-[60vh] overflow-y-auto pr-1">
-              {/* Q1 */}
               <div className="space-y-1">
                 <label className="block text-xs font-bold text-on-surface dark:text-white">
-                  1. Problem &amp; Evidence: What specific problem are you solving, who is most affected, and what key numbers or facts show why it matters?
+                  1. Problem &amp; Evidence: What specific problem are you solving, who is affected, and what key numbers show why it matters?
                 </label>
                 <textarea
                   rows={2}
-                  value={conceptAnswers.problemEvidence}
+                  value={conceptAnswers?.problemEvidence || ''}
                   onChange={(e) =>
                     setConceptAnswers({ ...conceptAnswers, problemEvidence: e.target.value })
                   }
@@ -892,14 +758,13 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
                 />
               </div>
 
-              {/* Q2 */}
               <div className="space-y-1">
                 <label className="block text-xs font-bold text-on-surface dark:text-white">
-                  2. Proposed Solution: What is your project or solution, how does it work in practice, and why is it effective or innovative?
+                  2. Proposed Solution: What is your project, how does it work in practice, and why is it effective?
                 </label>
                 <textarea
                   rows={2}
-                  value={conceptAnswers.proposedSolution}
+                  value={conceptAnswers?.proposedSolution || ''}
                   onChange={(e) =>
                     setConceptAnswers({ ...conceptAnswers, proposedSolution: e.target.value })
                   }
@@ -907,14 +772,13 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
                 />
               </div>
 
-              {/* Q3 */}
               <div className="space-y-1">
                 <label className="block text-xs font-bold text-on-surface dark:text-white">
-                  3. Target Group &amp; Impact: Who will directly benefit, what measurable changes will happen, and how will you know it worked?
+                  3. Target Group &amp; Impact: Who will directly benefit, and what measurable changes will happen?
                 </label>
                 <textarea
                   rows={2}
-                  value={conceptAnswers.targetImpact}
+                  value={conceptAnswers?.targetImpact || ''}
                   onChange={(e) =>
                     setConceptAnswers({ ...conceptAnswers, targetImpact: e.target.value })
                   }
@@ -922,14 +786,13 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
                 />
               </div>
 
-              {/* Q4 */}
               <div className="space-y-1">
                 <label className="block text-xs font-bold text-on-surface dark:text-white">
-                  4. Execution Plan &amp; Capacity: What are the main activities and timeline, and why is your team or organization equipped to deliver?
+                  4. Execution Plan &amp; Capacity: What are the main activities and timeline, and why is your team equipped to deliver?
                 </label>
                 <textarea
                   rows={2}
-                  value={conceptAnswers.executionCapacity}
+                  value={conceptAnswers?.executionCapacity || ''}
                   onChange={(e) =>
                     setConceptAnswers({ ...conceptAnswers, executionCapacity: e.target.value })
                   }
@@ -937,14 +800,13 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
                 />
               </div>
 
-              {/* Q5 */}
               <div className="space-y-1">
                 <label className="block text-xs font-bold text-on-surface dark:text-white">
-                  5. Funding Need &amp; Sustainability: How much funding do you need, how will it be used, and how will results continue after the grant ends?
+                  5. Funding Need &amp; Sustainability: How much funding do you need, and how will results continue after the grant ends?
                 </label>
                 <textarea
                   rows={2}
-                  value={conceptAnswers.fundingSustainability}
+                  value={conceptAnswers?.fundingSustainability || ''}
                   onChange={(e) =>
                     setConceptAnswers({ ...conceptAnswers, fundingSustainability: e.target.value })
                   }
