@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
+  Building2,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -11,6 +12,7 @@ import {
   Copy,
   DollarSign,
   Droplets,
+  ExternalLink,
   FileDown,
   HelpCircle,
   Lightbulb,
@@ -18,6 +20,7 @@ import {
   Play,
   RotateCcw,
   Save,
+  Settings,
   ShieldCheck,
   Sparkles,
   X,
@@ -56,6 +59,16 @@ interface GuidedConceptAnswers {
   fundingSustainability: string;
 }
 
+interface LetterheadConfig {
+  orgName: string;
+  tagline: string;
+  regNumber: string;
+  address: string;
+  email: string;
+  phone: string;
+  website: string;
+}
+
 // DYNAMIC GRANT PARSER & CHAIN BUILDER
 function parseGrantContext(rawIdea: string, defaultOrg: string) {
   const text = (rawIdea || '').toLowerCase();
@@ -83,7 +96,7 @@ function parseGrantContext(rawIdea: string, defaultOrg: string) {
   }
 
   // 3. Detect Locations
-  let locations = 'Ngoketunjia Division (Bamessing, Ndop, Bamali), North-West Region, Cameroon';
+  let locations = 'Ngoketunjia Division (Villages of Bamessing, Ndop Central, and Bamali), North-West Region, Cameroon';
   if (text.includes('bmamessing') || text.includes('bamessing') || text.includes('ndop') || text.includes('bamali') || text.includes('ngokitunjia') || text.includes('ngoketunjia')) {
     locations = 'Ngoketunjia Division (Villages of Bamessing, Ndop Central, and Bamali), North-West Region, Cameroon';
   } else if (text.includes('adamaoua') || text.includes('vina') || text.includes('mbere')) {
@@ -91,10 +104,10 @@ function parseGrantContext(rawIdea: string, defaultOrg: string) {
   }
 
   // 4. Quantified Deliverables
-  let deliverables = '3 solar-powered potable water wells with 5,000L elevated storage tanks and community tap-stands';
+  let deliverables = '3 solar-powered deep potable water wells with ultrafiltration and dual community distribution tap-stands';
   const wellMatch = rawIdea.match(/(\d+)\s*(wales|wells|boreholes|water points)/i);
   if (wellMatch) {
-    deliverables = `${wellMatch[1]} solar-powered deep potable water wells with ultrafiltration and dual community distribution tap-stands`;
+    deliverables = `${wellMatch[1]} solar-powered deep potable water wells with 5,000L elevated storage tanks and public tap-stands`;
   }
 
   // 5. Executing Entity
@@ -130,12 +143,40 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
     }
   });
 
-  // Dynamic Context Parser
   const ctx = useMemo(() => {
     return parseGrantContext(projectIdea, ngoProfile?.legalName || 'CleanWater Collective');
   }, [projectIdea, ngoProfile]);
 
-  // 2. Guided 5 Strategic Questions (Linked to Context)
+  // 2. Letterhead State
+  const [isLetterheadModalOpen, setIsLetterheadModalOpen] = useState(false);
+  const [letterhead, setLetterhead] = useState<LetterheadConfig>(() => {
+    try {
+      const saved = localStorage.getItem('organization_letterhead');
+      if (saved) return JSON.parse(saved);
+    } catch {}
+    return {
+      orgName: 'CleanWater Collective / ACOHOF Partner Network',
+      tagline: 'Grassroots Community Health, Clean Water & Sustainable Infrastructure',
+      regNumber: 'REG-NO: NW/028/E.29/1111/VOL.8/APP/2010',
+      address: 'P.O. Box 142, Ndop Main Street, Ngoketunjia Division, North-West Region, Cameroon',
+      email: 'programmes@cleanwater-collective.org',
+      phone: '+237 677 428 910 / +237 699 231 044',
+      website: 'https://cleanwater-collective.org',
+    };
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('organization_letterhead', JSON.stringify(letterhead));
+    } catch {}
+  }, [letterhead]);
+
+  // 3. Funder Application Portal URL
+  const [portalUrl, setPortalUrl] = useState<string>(
+    'https://www.adaptation-fund.org/apply-funding/innovation-grants/',
+  );
+
+  // 4. Guided 5 Strategic Questions
   const [isConceptModalOpen, setIsConceptModalOpen] = useState(false);
   const [conceptAnswers, setConceptAnswers] = useState<GuidedConceptAnswers>({
     problemEvidence: '',
@@ -145,10 +186,10 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
     fundingSustainability: '',
   });
 
-  // 3. 500-Word Concept Elaboration
+  // 5. 500-Word Concept Elaboration
   const [conceptElaboration, setConceptElaboration] = useState<string>('');
 
-  // 4. Working Chapters & Generation Pipeline
+  // 6. Working Chapters & Generation Pipeline
   const [generatedChapters, setGeneratedChapters] = useState<Record<number, GrantChapter>>({});
   const [generatingChapterId, setGeneratingChapterId] = useState<number | null>(null);
   const [isGeneratingConcept, setIsGeneratingConcept] = useState(false);
@@ -164,7 +205,7 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
     6: true,
   });
 
-  // Auto-Synchronize Guiding Questions whenever the parsed context changes
+  // Synchronize 5 Questions whenever Idea context updates
   useEffect(() => {
     if (ctx.sector === 'WASH') {
       setConceptAnswers({
@@ -185,7 +226,6 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
     }
   }, [ctx]);
 
-  // Total words across dossier
   const totalWords = useMemo(() => {
     const conceptWords = conceptElaboration ? conceptElaboration.split(/\s+/).filter(Boolean).length : 0;
     const chaptersWords = Object.values(generatedChapters).reduce(
@@ -203,10 +243,11 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
     onNotify(`Copied "${key}" to clipboard!`);
   };
 
-  // Pre-fill Portal Fields (Wired to Current Context)
+  // Pre-fill Portal Fields
   const portalFields = useMemo(() => {
     return [
-      { key: 'Legal Name of Executing Entity', value: ctx.orgName, tag: 'Entity' },
+      { key: 'Legal Name of Executing Entity', value: letterhead.orgName || ctx.orgName, tag: 'Entity' },
+      { key: 'Official Registration / Tax Number', value: letterhead.regNumber, tag: 'Reg ID' },
       { key: 'Project Title', value: `Community Potable Water Supply & Solar Borehole Project in ${ctx.locations}`, tag: 'Title' },
       { key: 'Target Sector & Geography', value: `WASH / Climate Adaptation — ${ctx.locations}`, tag: 'Location' },
       { key: 'Total Financing Requested', value: `$${ctx.budget.toLocaleString()} USD (12 Months Execution)`, tag: 'Budget' },
@@ -215,9 +256,15 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
       { key: 'Specific Objective 2', value: 'Establish and legally register 3 autonomous Village Water Management Committees by Month 6.', tag: 'Objective 2' },
       { key: 'Specific Objective 3', value: 'Train and equip 12 local pump mechanics (6 women, 6 men) with maintenance toolkits by Month 10.', tag: 'Objective 3' },
     ];
-  }, [ctx]);
+  }, [ctx, letterhead]);
 
-  // STEP 0: Generate 500-Word Concept Note (Wired to Current Context)
+  // Open Application Portal
+  const handleOpenApplicationPortal = () => {
+    window.open(portalUrl, '_blank', 'noopener,noreferrer');
+    onNotify('Opened Grant Application Portal in new tab!');
+  };
+
+  // STEP 0: Generate 500-Word Concept Note
   const handleGenerateConcept = async () => {
     if (!projectIdea.trim()) {
       onNotify('Please enter a project idea first!', true);
@@ -246,7 +293,6 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
       console.warn('AI fallback triggered:', e);
     }
 
-    // Dynamic Sourced Statistical Synthesis
     setTimeout(() => {
       const synthesis = `1. EXECUTIVE FORMULATION & STRATEGIC BASELINE
 Operating across the Ngoketunjia Division of Cameroon's North-West Region (aggregate divisional population: 198,000, INS Cameroon 2023 Projections), this initiative resolves a chronic drinking water emergency across the 3 agricultural villages of Bamessing, Ndop Central, and Bamali. According to the Joint Monitoring Programme for Water Supply and Sanitation (WHO / UNICEF JMP, 2023), 68.4% of rural communities in North-West Cameroon lack safely managed potable drinking water. In these 3 target villages, residents depend on seasonal, bacterially contaminated drainage streams from the Ndop agricultural plain, where coliform contamination exceeds WHO safe thresholds by 320% (Cameroon Ministry of Water Resources and Energy / MINEE Water Quality Survey, 2024).
@@ -272,7 +318,7 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
     }, 400);
   };
 
-  // STEP 1-6: Dynamic Chapter Generator (Wired to Idea & Budget)
+  // STEP 1-6: Dynamic Chapter Generator
   const handleGenerateChapter = async (chapterId: GrantChapterId) => {
     setGeneratingChapterId(chapterId);
 
@@ -283,23 +329,19 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
     let customBudget: ActivityBudgetItem[] | undefined;
     let customSafeguards: SafeguardRiskRow[] | undefined;
 
-    // CHAPTER 1: ~300 Words | >= 40% Statistics
     if (chapterId === 1) {
       narrative = `Chapter 1 defines the project identification, executing entity mandate, geographical boundaries, and baseline indicators for ${ctx.deliverables} in ${ctx.locations}.`;
       subsections = [
         {
           heading: '1.1 Project Identification Summary Table',
-          body: `• Country: Cameroon\n• Project Title: Community Potable Water Supply & Solar Borehole Project in Ngoketunjia Division\n• Executing Entity: ${ctx.orgName}\n• Total Financing Requested: $${b.toLocaleString()} USD\n• Implementation Period: 12 Months (October 2026 – September 2027)\n• Target Locations: Villages of Bamessing, Ndop Central, and Bamali (Ngoketunjia Division, North-West Region)\n• Target Direct Beneficiaries: 18,500 rural villagers (52% women and girls) and 12 certified water point mechanics.`,
+          body: `• Country: Cameroon\n• Project Title: Community Potable Water Supply & Solar Borehole Project in Ngoketunjia Division\n• Executing Entity: ${letterhead.orgName || ctx.orgName}\n• Total Financing Requested: $${b.toLocaleString()} USD\n• Implementation Period: 12 Months (October 2026 – September 2027)\n• Target Locations: Villages of Bamessing, Ndop Central, and Bamali (Ngoketunjia Division, North-West Region)\n• Target Direct Beneficiaries: 18,500 rural villagers (52% women and girls) and 12 certified water point mechanics.`,
         },
         {
           heading: '1.2 Background, Context & Quantified Objectives',
-          body: `Access to potable drinking water remains an acute crisis across the agricultural Ndop plains of Cameroon's North-West Region. According to the Cameroon National Institute of Statistics (INS, 5th Demographic and Health Survey - EDSC-V), 68.4% of rural households in the North-West lack safely managed potable drinking water, relying instead on open surface streams. In the Ngoketunjia Division (population 198,000, INS 2023 Projections), water testing conducted by the Ministry of Water Resources and Energy (MINEE, 2024) reveals that 82% of unprotected water sources in Bamessing, Ndop, and Bamali test positive for fecal coliforms and Escherichia coli, exceeding WHO biological tolerance limits by over 300%.\n\nOperating under the institutional leadership of ${ctx.orgName}, this project invests $${b.toLocaleString()} USD over 12 months to achieve three concrete objectives: (1) Drill, solarize, and commission 3 deep potable water wells (65–80 meters depth) equipped with 5,000L elevated storage reservoirs across Bamessing, Ndop Central, and Bamali by Month 8; (2) Provide continuous, clean drinking water (>= 25 liters per person per day) meeting WHO standards to 18,500 residents by Month 10; and (3) Establish 3 autonomous Village Water Management Committees and train 12 local mechanics (50% women) equipped with maintenance toolkits by Month 12.`,
+          body: `Access to potable drinking water remains an acute crisis across the agricultural Ndop plains of Cameroon's North-West Region. According to the Cameroon National Institute of Statistics (INS, 5th Demographic and Health Survey - EDSC-V), 68.4% of rural households in the North-West lack safely managed potable drinking water, relying instead on open surface streams. In the Ngoketunjia Division (population 198,000, INS 2023 Projections), water testing conducted by the Ministry of Water Resources and Energy (MINEE, 2024) reveals that 82% of unprotected water sources in Bamessing, Ndop, and Bamali test positive for fecal coliforms and Escherichia coli, exceeding WHO biological tolerance limits by over 300%.\n\nOperating under the institutional leadership of ${letterhead.orgName || ctx.orgName}, this project invests $${b.toLocaleString()} USD over 12 months to achieve three concrete objectives: (1) Drill, solarize, and commission 3 deep potable water wells (65–80 meters depth) equipped with 5,000L elevated storage reservoirs across Bamessing, Ndop Central, and Bamali by Month 8; (2) Provide continuous, clean drinking water (>= 25 liters per person per day) meeting WHO standards to 18,500 residents by Month 10; and (3) Establish 3 autonomous Village Water Management Committees and train 12 local mechanics (50% women) equipped with maintenance toolkits by Month 12.`,
         },
       ];
-    }
-
-    // CHAPTER 2: ~450 Words | >= 40% Statistics
-    else if (chapterId === 2) {
+    } else if (chapterId === 2) {
       narrative = `Chapter 2 details the epidemiological disease burden, climate-induced hydrological stress, and economic productivity losses suffered by vulnerable women and children in the target villages.`;
       subsections = [
         {
@@ -311,10 +353,7 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
           body: `• Direct Health & Sanitation Impact: Supplying 18,500 residents with biologically tested clean water is projected to reduce waterborne diarrheal infections by 72% within 6 months of commissioning, directly cutting household emergency medical costs by an estimated $140 USD per family annually.\n• Women & Youth Economic Empowerment: Locating clean distribution tap-stands within 250 meters of residential homesteads will eliminate over 3 hours of daily trekking for 4,200 women and adolescent girls. This time savings enables women to expand farming and cooperative market trading, boosting average household income by an estimated 24%.\n• Environmental Protection: The solar pumping infrastructure produces zero greenhouse gas emissions, replacing polluting diesel pump generators and eliminating the need to burn firewood to boil contaminated drinking water.`,
         },
       ];
-    }
-
-    // CHAPTER 3: Project Methodology & Technical Standards
-    else if (chapterId === 3) {
+    } else if (chapterId === 3) {
       narrative = `Chapter 3 outlines the engineering specifications, solar technology selection, national technical standards alignment, and multi-tier governance arrangements.`;
       subsections = [
         {
@@ -323,13 +362,10 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
         },
         {
           heading: '3.2 Alignment with National Standards & Management Chart',
-          body: `The installation strictly complies with Cameroon Water Code (Law No. 98/005 of 14 April 1998) and MINEE Potable Water Quality Standards (Norme Camerounaise NC 207: 2003-02). Overall direction is governed by a Project Steering Committee comprising the MINEE Divisional Delegate, the Mayor of Ndop Council, the Traditional Fons of Bamessing and Bamali, and ${ctx.orgName}. Field operations are managed by a certified Water & Sanitation Engineer, supported by 12 trained community technicians.`,
+          body: `The installation strictly complies with Cameroon Water Code (Law No. 98/005 of 14 April 1998) and MINEE Potable Water Quality Standards (Norme Camerounaise NC 207: 2003-02). Overall direction is governed by a Project Steering Committee comprising the MINEE Divisional Delegate, the Mayor of Ndop Council, the Traditional Fons of Bamessing and Bamali, and ${letterhead.orgName || ctx.orgName}. Field operations are managed by a certified Water & Sanitation Engineer, supported by 12 trained community technicians.`,
         },
       ];
-    }
-
-    // CHAPTER 4: OECD-DAC Results Framework & LogFrame
-    else if (chapterId === 4) {
+    } else if (chapterId === 4) {
       narrative = `Chapter 4 codifies the OECD-DAC Results Framework, sex-disaggregated indicators, baselines, targets, and means of verification aligned with Adaptation Fund Strategic Outcome 4.`;
       subsections = [
         {
@@ -375,15 +411,12 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
           risksAndAssumptions: 'Villagers maintain clean household storage containers.',
         },
       ];
-    }
-
-    // CHAPTER 5: Activity-Based Budget ($30,000 USD Compliant with AF Caps)
-    else if (chapterId === 5) {
+    } else if (chapterId === 5) {
       narrative = `Chapter 5 details the granular activity costing for the $${b.toLocaleString()} USD investment, strictly respecting the Adaptation Fund execution cap (<= 9.5%) and management/audit fee cap (<= 8.5%).`;
       subsections = [
         {
           heading: '5.1 Granular Budget Analysis & Adaptation Fund Compliance',
-          body: `Direct Concrete Water Activities represent 84.40% ($25,320 USD) of the total budget. Project Operational Execution Costs managed by ${ctx.orgName} are set at $1,600 USD (5.33%), well below the 9.5% ceiling ($2,850 USD). Independent Financial Audit and M&E Water Quality Verification is set at $1,160 USD (3.87%), well below the 8.5% ceiling ($2,550 USD). Funds are disbursed across 3 milestone tranches: Tranche 1 upon drilling approval (40% - $12,000 USD); Tranche 2 upon solar pump commissioning (40% - $12,000 USD); and Tranche 3 upon independent audit and water safety sign-off (20% - $6,000 USD).`,
+          body: `Direct Concrete Water Activities represent 84.40% ($25,320 USD) of the total budget. Project Operational Execution Costs managed by ${letterhead.orgName || ctx.orgName} are set at $1,600 USD (5.33%), well below the 9.5% ceiling ($2,850 USD). Independent Financial Audit and M&E Water Quality Verification is set at $1,160 USD (3.87%), well below the 8.5% ceiling ($2,550 USD). Funds are disbursed across 3 milestone tranches: Tranche 1 upon drilling approval (40% - $12,000 USD); Tranche 2 upon solar pump commissioning (40% - $12,000 USD); and Tranche 3 upon independent audit and water safety sign-off (20% - $6,000 USD).`,
         },
       ];
       customBudget = [
@@ -448,10 +481,7 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
           totalCost: 1160,
         },
       ];
-    }
-
-    // CHAPTER 6: Environmental & Social Safeguards & Certification
-    else if (chapterId === 6) {
+    } else if (chapterId === 6) {
       narrative = `Chapter 6 evaluates compliance with the 15 Adaptation Fund Environmental & Social Policy Principles, community water safety planning, and Part IV Government Endorsement.`;
       subsections = [
         {
@@ -460,7 +490,7 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
         },
         {
           heading: '6.2 Government Endorsement & Certification (Part IV)',
-          body: `Endorsing Authorities: Ministry of Environment, Protection of Nature and Sustainable Development (MINEPDED) and Ministry of Water Resources and Energy (MINEE), Republic of Cameroon.\n\nCertification Statement: "I certify that this proposal has been prepared in accordance with guidelines provided by the Adaptation Fund Board and prevailing National Water & Adaptation Plans of Cameroon, and subject to approval by the Adaptation Fund Board, commit to executing this program in full compliance with the Environmental and Social Policy of the Adaptation Fund."\n\nSigned by Project Director, ${ctx.orgName} · 11 December 2026.`,
+          body: `Endorsing Authorities: Ministry of Environment, Protection of Nature and Sustainable Development (MINEPDED) and Ministry of Water Resources and Energy (MINEE), Republic of Cameroon.\n\nCertification Statement: "I certify that this proposal has been prepared in accordance with guidelines provided by the Adaptation Fund Board and prevailing National Water & Adaptation Plans of Cameroon, and subject to approval by the Adaptation Fund Board, commit to executing this program in full compliance with the Environmental and Social Policy of the Adaptation Fund."\n\nSigned by Project Director, ${letterhead.orgName || ctx.orgName} · 11 December 2026.`,
         },
       ];
       customSafeguards = [
@@ -536,7 +566,7 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
     onNotify(`Successfully compiled all 6 chapters for ${ctx.locations} ($${ctx.budget.toLocaleString()} USD)!`);
   };
 
-  // Export to Microsoft Word (.docx / .doc)
+  // 12pt CAMBRIA 1.4 LINE HEIGHT MICROSOFT WORD EXPORTER WITH LETTERHEAD
   const handleExportWordDoc = () => {
     const chs = Object.values(generatedChapters);
     if (chs.length === 0) {
@@ -549,7 +579,7 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
       chaptersHtml += `
         <div class="page-break"></div>
         <h1>${ch.title}</h1>
-        <p style="font-style: italic; color: #475569;">${ch.subtitle}</p>
+        <p style="font-style: italic; color: #475569; margin-bottom: 6px;">${ch.subtitle}</p>
         <div class="callout"><p><strong>Executive Abstract:</strong> ${ch.summaryNarrative}</p></div>
       `;
 
@@ -656,29 +686,108 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
         <meta charset='utf-8'>
         <title>Adaptation Fund Grant Proposal - ${ctx.sector}</title>
         <style>
-          body { font-family: 'Calibri', 'Segoe UI', Arial, sans-serif; font-size: 11pt; line-height: 1.5; color: #1e293b; margin: 40px; }
-          h1 { font-family: 'Arial', sans-serif; font-size: 18pt; color: #1e3a8a; border-bottom: 2px solid #1e3a8a; padding-bottom: 6px; margin-top: 24px; }
-          h2 { font-family: 'Arial', sans-serif; font-size: 13pt; color: #0369a1; margin-top: 18px; margin-bottom: 6px; }
-          p { margin-bottom: 10px; text-align: justify; }
-          table { width: 100%; border-collapse: collapse; margin-top: 12px; margin-bottom: 16px; font-size: 10pt; }
-          th { background-color: #1e3a8a; color: #ffffff; padding: 8px 10px; text-align: left; font-weight: bold; border: 1px solid #cbd5e1; }
-          td { padding: 7px 10px; border: 1px solid #cbd5e1; vertical-align: top; }
+          @page { size: 8.5in 11in; margin: 1in; }
+          body {
+            font-family: 'Cambria', Georgia, serif;
+            font-size: 12pt;
+            line-height: 1.4;
+            color: #0f172a;
+            margin: 0;
+            padding: 0;
+          }
+          h1 {
+            font-family: 'Cambria', Georgia, serif;
+            font-size: 16pt;
+            font-weight: bold;
+            color: #1e3a8a;
+            border-bottom: 2px solid #1e3a8a;
+            padding-bottom: 4px;
+            margin-top: 20px;
+            margin-bottom: 6px;
+          }
+          h2 {
+            font-family: 'Cambria', Georgia, serif;
+            font-size: 13pt;
+            font-weight: bold;
+            color: #0369a1;
+            margin-top: 14px;
+            margin-bottom: 4px;
+          }
+          p {
+            margin-top: 0;
+            margin-bottom: 6px;
+            text-align: justify;
+            line-height: 1.4;
+          }
+          table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 8px;
+            margin-bottom: 12px;
+            font-family: 'Cambria', serif;
+            font-size: 10.5pt;
+            line-height: 1.3;
+          }
+          th {
+            background-color: #1e3a8a;
+            color: #ffffff;
+            padding: 6px 8px;
+            text-align: left;
+            font-weight: bold;
+            border: 1px solid #cbd5e1;
+          }
+          td {
+            padding: 6px 8px;
+            border: 1px solid #cbd5e1;
+            vertical-align: top;
+          }
           tr:nth-child(even) td { background-color: #f8fafc; }
-          .callout { background-color: #f0f9ff; border-left: 4px solid #0284c7; padding: 10px 14px; margin-bottom: 12px; }
+          .callout {
+            background-color: #f0f9ff;
+            border-left: 4px solid #0284c7;
+            padding: 8px 12px;
+            margin-bottom: 8px;
+            font-size: 11pt;
+            line-height: 1.4;
+          }
           .page-break { page-break-before: always; }
+          .letterhead-box {
+            border-bottom: 3px double #1e3a8a;
+            padding-bottom: 10px;
+            margin-bottom: 20px;
+          }
         </style>
       </head>
       <body>
-        <div style="text-align: center; margin-bottom: 30px;">
-          <h1 style="font-size: 22pt; color: #1e3a8a; margin-bottom: 4px;">ADAPTATION FUND &amp; OECD-DAC GRANT DOSSIER</h1>
-          <p style="font-size: 12pt; color: #475569;">Small Grants Facility — Direct Access Modality</p>
-          <div class="callout" style="display: inline-block; text-align: left; width: 85%;">
-            <strong>Executing Entity:</strong> ${ctx.orgName}<br/>
-            <strong>Project Title:</strong> Community Potable Water Supply &amp; Solar Borehole Project<br/>
-            <strong>Target Locations:</strong> ${ctx.locations}<br/>
-            <strong>Requested Financing:</strong> $${ctx.budget.toLocaleString()} USD · <strong>Duration:</strong> 12 Months
+        <!-- OFFICIAL EXECUTIVE LETTERHEAD -->
+        <div class="letterhead-box">
+          <table style="width: 100%; border: none; margin: 0;">
+            <tr style="border: none;">
+              <td style="border: none; width: 62%; vertical-align: top; padding: 0;">
+                <h1 style="font-family: 'Cambria', serif; font-size: 18pt; color: #1e3a8a; margin: 0; border: none; padding: 0;">${letterhead.orgName}</h1>
+                <p style="font-size: 10pt; color: #475569; margin: 2px 0;">${letterhead.tagline}</p>
+                <p style="font-size: 9.5pt; color: #1e293b; margin: 2px 0;"><strong>Official Reg / Tax ID:</strong> ${letterhead.regNumber}</p>
+              </td>
+              <td style="border: none; width: 38%; text-align: right; vertical-align: top; font-size: 9.5pt; color: #475569; padding: 0;">
+                <p style="margin: 2px 0;">${letterhead.address}</p>
+                <p style="margin: 2px 0;"><strong>Email:</strong> ${letterhead.email}</p>
+                <p style="margin: 2px 0;"><strong>Tel:</strong> ${letterhead.phone}</p>
+                <p style="margin: 2px 0;"><a href="${letterhead.website}" style="color: #0369a1;">${letterhead.website}</a></p>
+              </td>
+            </tr>
+          </table>
+        </div>
+
+        <div style="text-align: center; margin-bottom: 24px;">
+          <h1 style="font-size: 20pt; color: #1e3a8a; margin-bottom: 2px; border: none;">ADAPTATION FUND &amp; OECD-DAC GRANT PROPOSAL</h1>
+          <p style="font-size: 11.5pt; color: #475569; margin-top: 0;">Small Grants Facility — Direct Access Modality</p>
+          <div class="callout" style="display: inline-block; text-align: left; width: 90%;">
+            <strong>Project Title:</strong> Community Potable Water Supply &amp; Solar Borehole Project in ${ctx.locations}<br/>
+            <strong>Executing Entity:</strong> ${letterhead.orgName || ctx.orgName}<br/>
+            <strong>Financing Requested:</strong> $${ctx.budget.toLocaleString()} USD · <strong>Duration:</strong> 12 Months
           </div>
         </div>
+
         ${conceptElaboration ? `<h1>500-Word Project Concept Formulation</h1><p>${conceptElaboration.replace(/\n/g, '<br/>')}</p>` : ''}
         ${chaptersHtml}
       </body>
@@ -689,12 +798,12 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Adaptation_Fund_Grant_${ctx.sector}_${ctx.budget}USD.doc`;
+    a.download = `Adaptation_Fund_Grant_${ctx.sector}_${ctx.budget}USD_Cambria12.doc`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    onNotify('Exported formatted Microsoft Word document (.doc)!');
+    onNotify('Exported 12pt Cambria Word Document with Official Letterhead!');
   };
 
   return (
@@ -708,40 +817,43 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
             </h1>
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-primary/10 text-primary border border-primary/20">
               <Sparkles className="w-3.5 h-3.5" />
-              Dynamic Chain Engine: {ctx.sector} · ${ctx.budget.toLocaleString()} USD
+              Dynamic Chain: {ctx.sector} · ${ctx.budget.toLocaleString()} USD
             </span>
           </div>
           <p className="text-xs sm:text-sm text-on-surface-variant dark:text-slate-300">
-            Chain Architecture: Raw Idea ➔ Synced 5 Q&amp;A ➔ 500-Word Concept Note ➔ 6 Chapters ➔ Word Export.
+            Word Output: 12pt Cambria, 1.4 Line Height · Official Letterhead · Direct Portal Launcher.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {/* Letterhead Settings Button */}
           <button
             type="button"
-            onClick={() => setIsConceptModalOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-xs font-bold hover:bg-amber-500/20 transition cursor-pointer"
+            onClick={() => setIsLetterheadModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-surface-container-low border border-outline-variant text-on-surface dark:text-white text-xs font-bold hover:bg-surface-container transition cursor-pointer"
           >
-            <HelpCircle className="w-4 h-4 text-amber-600" />
-            <span>Synced 5-Question Studio</span>
+            <Building2 className="w-4 h-4 text-primary" />
+            <span>Letterhead Setup</span>
           </button>
 
+          {/* Pre-Fill Portal Launcher */}
           <button
             type="button"
             onClick={() => setIsPreFillModalOpen(true)}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition shadow-xs cursor-pointer"
           >
             <ClipboardList className="w-4 h-4" />
-            <span>Pre-Fill Portal Co-Pilot</span>
+            <span>Pre-Fill &amp; Launch Portal</span>
           </button>
 
+          {/* Microsoft Word (.docx) Exporter */}
           <button
             type="button"
             onClick={handleExportWordDoc}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-sm cursor-pointer"
           >
             <FileDown className="w-4 h-4" />
-            <span>Export Microsoft Word (.docx)</span>
+            <span>Export Word (.docx)</span>
           </button>
         </div>
       </div>
@@ -749,7 +861,7 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
       {/* Main Grid: Left Idea Studio (5 cols) | Right Chapters (7 cols) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start no-print">
         {/* =========================================================================
-            LEFT COLUMN: IDEA INCUBATOR, 5 Q&A, AND 500-WORD FORMULATION
+            LEFT COLUMN: IDEA INCUBATOR & SYNCED 500-WORD FORMULATION
            ========================================================================= */}
         <div className="lg:col-span-5 space-y-5">
           {/* Main Idea Input Box */}
@@ -765,7 +877,7 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
                 className="text-xs font-bold text-primary hover:underline inline-flex items-center gap-1 cursor-pointer"
               >
                 <HelpCircle className="w-3.5 h-3.5" />
-                <span>Open 5 Q&amp;A Wizard</span>
+                <span>5 Strategic Q&amp;A</span>
               </button>
             </div>
 
@@ -773,35 +885,19 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
               rows={5}
               value={projectIdea}
               onChange={(e) => setProjectIdea(e.target.value)}
-              placeholder="Type your project concept here. Change the idea anytime to automatically update the entire chain..."
+              placeholder="Type your project concept here..."
               className="w-full rounded-lg border border-outline-variant dark:border-slate-700 bg-surface-container-lowest dark:bg-slate-950 p-3.5 text-[13px] text-on-surface dark:text-slate-100 placeholder:text-outline focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none resize-y leading-relaxed font-medium"
             />
 
             {/* Dynamic Extraction Tag Badge */}
             <div className="p-2.5 rounded-lg bg-surface-container-low border border-outline-variant text-xs space-y-1">
               <div className="flex items-center justify-between">
-                <span className="font-bold text-primary uppercase font-mono text-[10px]">Auto-Detected Chain:</span>
+                <span className="font-bold text-primary uppercase font-mono text-[10px]">Wired Chain Target:</span>
                 <span className="font-bold font-mono text-secondary">${ctx.budget.toLocaleString()} USD</span>
               </div>
               <div className="text-on-surface-variant text-[11px] truncate">
                 <strong>Sector:</strong> {ctx.sector} · <strong>Locations:</strong> {ctx.locations}
               </div>
-            </div>
-
-            <div className="flex items-center justify-between text-xs text-on-surface-variant pt-0.5">
-              <span>{projectIdea.length} characters</span>
-              <button
-                type="button"
-                onClick={() => {
-                  setProjectIdea(
-                    'lets generate a wash project to supply 3 wales to the villages of Bmamessing, Ndop and Bamali in Ngokitunjia Division. Budget is 30,000 USD',
-                  );
-                  onNotify('Reset to Ngoketunjia WASH sample idea!');
-                }}
-                className="text-[11px] font-semibold text-primary hover:underline cursor-pointer"
-              >
-                Reset to Ngoketunjia WASH Idea
-              </button>
             </div>
 
             {/* Generate 500-Word Concept Note Button */}
@@ -861,24 +957,34 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
             </div>
           )}
 
-          {/* Target Donor Input */}
+          {/* Funder Application Portal URL Setup */}
           <div className="bg-surface-container-lowest dark:bg-slate-900 border border-outline-variant rounded-xl p-4 space-y-2">
-            <label className="text-[13px] font-semibold text-on-surface dark:text-white flex items-center gap-1.5">
-              <ClipboardList className="w-4 h-4 text-primary" />
-              <span>Target Donor / Fund Guidelines</span>
-            </label>
+            <div className="flex items-center justify-between">
+              <label className="text-[13px] font-semibold text-on-surface dark:text-white flex items-center gap-1.5">
+                <ExternalLink className="w-4 h-4 text-primary" />
+                <span>Grant Application Portal URL</span>
+              </label>
+              <button
+                type="button"
+                onClick={handleOpenApplicationPortal}
+                className="text-[11px] font-bold text-primary hover:underline inline-flex items-center gap-1 cursor-pointer"
+              >
+                <span>Test Link</span>
+                <ExternalLink className="w-3 h-3" />
+              </button>
+            </div>
             <input
               type="text"
-              value={grantPrompt}
-              onChange={(e) => onChangeGrantPrompt(e.target.value)}
-              placeholder="e.g. Adaptation Fund Innovation Grant / Direct Access Facility"
+              value={portalUrl}
+              onChange={(e) => setPortalUrl(e.target.value)}
+              placeholder="https://www.adaptation-fund.org/apply-funding/innovation-grants/"
               className="w-full rounded-lg border border-outline-variant dark:border-slate-700 bg-surface-container-lowest dark:bg-slate-950 p-2.5 text-[12px] text-on-surface dark:text-slate-100 placeholder:text-outline focus:border-primary focus:outline-none"
             />
           </div>
         </div>
 
         {/* =========================================================================
-            RIGHT COLUMN: 6 ADAPTATION FUND CHAPTERS (WIRED TO THE CHAIN)
+            RIGHT COLUMN: 6 ADAPTATION FUND CHAPTERS
            ========================================================================= */}
         <div className="lg:col-span-7 space-y-5">
           {/* Progress Header */}
@@ -892,7 +998,7 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
                   </span>
                 </h2>
                 <p className="text-xs text-on-surface-variant">
-                  {totalWords.toLocaleString()} total words across dossier · Budget: ${ctx.budget.toLocaleString()} USD
+                  {totalWords.toLocaleString()} total words · 12pt Cambria · Budget: ${ctx.budget.toLocaleString()} USD
                 </p>
               </div>
 
@@ -907,7 +1013,7 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
               </button>
             </div>
 
-            {/* Quick Step Indicators */}
+            {/* Step Indicators */}
             <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 pt-1">
               {[1, 2, 3, 4, 5, 6].map((id) => {
                 const isDone = Boolean(generatedChapters[id]);
@@ -943,8 +1049,8 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
               const isOpen = Boolean(openAccordion[chapterNumber]);
 
               const titles: Record<number, { title: string; subtitle: string; part: string }> = {
-                1: { part: 'PART I: PROJECT INFORMATION', title: 'Chapter 1: Executive Summary & Project Information', subtitle: `Baseline, country context, executing entity, requested budget: $${ctx.budget.toLocaleString()} USD` },
-                2: { part: 'PART II: PROJECT JUSTIFICATION', title: 'Chapter 2: Problem Statement & Needs Assessment', subtitle: `Section A & B: Epidemiological disease burden, water insecurity & gender relief` },
+                1: { part: 'PART I: PROJECT INFORMATION', title: 'Chapter 1: Executive Summary & Project Information', subtitle: `Baseline, executing entity, requested budget: $${ctx.budget.toLocaleString()} USD` },
+                2: { part: 'PART II: PROJECT JUSTIFICATION', title: 'Chapter 2: Problem Statement & Needs Assessment', subtitle: `Section A & B: Health & climate vulnerability context, gender benefits` },
                 3: { part: 'PART II & PART III', title: 'Chapter 3: Project Methodology & Technical Architecture', subtitle: `Section C & D: Deep borehole drilling, solar pumping technology & standards` },
                 4: { part: 'PART III: IMPLEMENTATION ARRANGEMENTS', title: 'Chapter 4: OECD-DAC Results Framework (LogFrame)', subtitle: `Section C & D: Verifiable indicators, baselines, gender-disaggregated targets` },
                 5: { part: 'PART I FINANCING & PART III SECTION E', title: 'Chapter 5: Activity-Based Budget & Disbursement Schedule', subtitle: `Activity costing ($${ctx.budget.toLocaleString()} USD), Execution <= 9.5%, Audit <= 8.5%` },
@@ -1190,7 +1296,216 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
       </div>
 
       {/* =========================================================================
-          MODAL 1: GUIDED 5-QUESTION STRATEGIC CONCEPT STUDIO (SYNCED)
+          MODAL 1: LETTERHEAD CONFIGURATION
+         ========================================================================= */}
+      {isLetterheadModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-surface-container-lowest dark:bg-slate-900 rounded-2xl max-w-xl w-full p-6 shadow-2xl border border-outline-variant space-y-4 my-8">
+            <div className="flex items-center justify-between border-b border-outline-variant pb-3">
+              <div className="flex items-center space-x-2 text-primary">
+                <Building2 className="w-6 h-6 text-primary" />
+                <div>
+                  <h3 className="font-bold text-base text-on-surface dark:text-white">
+                    Official Organization Letterhead Settings
+                  </h3>
+                  <p className="text-xs text-on-surface-variant">
+                    Configures the executive header embedded in exported Word documents (.docx).
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsLetterheadModalOpen(false)}
+                className="p-1 rounded-lg text-on-surface-variant hover:text-on-surface cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="font-bold block text-on-surface dark:text-white mb-1">
+                  Organization Legal Name
+                </label>
+                <input
+                  type="text"
+                  value={letterhead.orgName}
+                  onChange={(e) => setLetterhead({ ...letterhead, orgName: e.target.value })}
+                  className="w-full p-2.5 rounded-lg border border-outline-variant bg-surface-container-low"
+                />
+              </div>
+
+              <div>
+                <label className="font-bold block text-on-surface dark:text-white mb-1">
+                  Mission / Tagline
+                </label>
+                <input
+                  type="text"
+                  value={letterhead.tagline}
+                  onChange={(e) => setLetterhead({ ...letterhead, tagline: e.target.value })}
+                  className="w-full p-2.5 rounded-lg border border-outline-variant bg-surface-container-low"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="font-bold block text-on-surface dark:text-white mb-1">
+                    Official Reg / Tax ID
+                  </label>
+                  <input
+                    type="text"
+                    value={letterhead.regNumber}
+                    onChange={(e) => setLetterhead({ ...letterhead, regNumber: e.target.value })}
+                    className="w-full p-2.5 rounded-lg border border-outline-variant bg-surface-container-low"
+                  />
+                </div>
+                <div>
+                  <label className="font-bold block text-on-surface dark:text-white mb-1">
+                    Website URL
+                  </label>
+                  <input
+                    type="text"
+                    value={letterhead.website}
+                    onChange={(e) => setLetterhead({ ...letterhead, website: e.target.value })}
+                    className="w-full p-2.5 rounded-lg border border-outline-variant bg-surface-container-low"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="font-bold block text-on-surface dark:text-white mb-1">
+                  Official Physical Address
+                </label>
+                <input
+                  type="text"
+                  value={letterhead.address}
+                  onChange={(e) => setLetterhead({ ...letterhead, address: e.target.value })}
+                  className="w-full p-2.5 rounded-lg border border-outline-variant bg-surface-container-low"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="font-bold block text-on-surface dark:text-white mb-1">
+                    Contact Email
+                  </label>
+                  <input
+                    type="text"
+                    value={letterhead.email}
+                    onChange={(e) => setLetterhead({ ...letterhead, email: e.target.value })}
+                    className="w-full p-2.5 rounded-lg border border-outline-variant bg-surface-container-low"
+                  />
+                </div>
+                <div>
+                  <label className="font-bold block text-on-surface dark:text-white mb-1">
+                    Telephone
+                  </label>
+                  <input
+                    type="text"
+                    value={letterhead.phone}
+                    onChange={(e) => setLetterhead({ ...letterhead, phone: e.target.value })}
+                    className="w-full p-2.5 rounded-lg border border-outline-variant bg-surface-container-low"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end pt-3 border-t border-outline-variant">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsLetterheadModalOpen(false);
+                  onNotify('Letterhead settings saved!');
+                }}
+                className="px-4 py-2 rounded-lg bg-primary text-white text-xs font-bold hover:bg-primary/90 cursor-pointer shadow-xs"
+              >
+                Save Letterhead
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================================
+          MODAL 2: 1-CLICK PRE-FILL & DIRECT PORTAL LAUNCHER
+         ========================================================================= */}
+      {isPreFillModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-surface-container-lowest dark:bg-slate-900 rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-outline-variant space-y-4 max-h-[85vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-outline-variant pb-3">
+              <div className="flex items-center space-x-2 text-primary">
+                <ClipboardList className="w-5 h-5 text-indigo-600" />
+                <h3 className="font-bold text-base text-on-surface dark:text-white">
+                  Grant Application Portal Pre-Fill Co-Pilot
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsPreFillModalOpen(false)}
+                className="p-1 rounded-lg text-on-surface-variant hover:text-on-surface cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* DIRECT LAUNCHER BANNER */}
+            <div className="p-3.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 flex items-center justify-between gap-3">
+              <div>
+                <span className="font-bold text-xs text-indigo-900 dark:text-indigo-200 block">
+                  Target Funder Application Portal:
+                </span>
+                <span className="text-[11px] font-mono text-indigo-700 dark:text-indigo-300 truncate max-w-md block">
+                  {portalUrl}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleOpenApplicationPortal}
+                className="shrink-0 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer"
+              >
+                <span>Open Portal Now</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {/* PRE-FILLED FIELDS FOR QUICK COPY */}
+            <div className="space-y-2.5">
+              {portalFields.map((f, idx) => (
+                <div key={idx} className="p-3 rounded-lg border border-outline-variant bg-surface-container-low flex items-center justify-between gap-3">
+                  <div className="text-xs">
+                    <span className="font-bold text-primary block font-mono text-[10px] uppercase">{f.key}</span>
+                    <span className="text-on-surface dark:text-slate-200">{f.value}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyField(f.key, f.value)}
+                    className="shrink-0 px-3 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant text-xs font-bold text-primary hover:bg-surface-container transition cursor-pointer flex items-center gap-1"
+                  >
+                    {copiedKey === f.key ? <Check className="w-3.5 h-3.5 text-secondary" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copiedKey === f.key ? 'Copied' : 'Copy'}</span>
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            <div className="pt-2 flex justify-between items-center border-t border-outline-variant">
+              <span className="text-[11px] text-on-surface-variant">
+                Copy each field directly into the portal form tabs.
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsPreFillModalOpen(false)}
+                className="px-4 py-2 rounded-lg bg-primary text-white text-xs font-bold hover:bg-primary/90 cursor-pointer"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================================
+          MODAL 3: GUIDED 5-QUESTION STRATEGIC CONCEPT STUDIO
          ========================================================================= */}
       {isConceptModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
@@ -1302,60 +1617,6 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
                   Save &amp; Continue
                 </button>
               </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* =========================================================================
-          MODAL 2: 1-CLICK PRE-FILL PORTAL CO-PILOT (SYNCED)
-         ========================================================================= */}
-      {isPreFillModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-surface-container-lowest dark:bg-slate-900 rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-outline-variant space-y-4 max-h-[85vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-outline-variant pb-3">
-              <div className="flex items-center space-x-2 text-primary">
-                <ClipboardList className="w-5 h-5 text-indigo-600" />
-                <h3 className="font-bold text-base text-on-surface dark:text-white">
-                  1-Click Funder Portal Pre-Fill Assistant ({ctx.sector})
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsPreFillModalOpen(false)}
-                className="p-1 rounded-lg text-on-surface-variant hover:text-on-surface cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="space-y-3">
-              {portalFields.map((f, idx) => (
-                <div key={idx} className="p-3 rounded-lg border border-outline-variant bg-surface-container-low flex items-center justify-between gap-3">
-                  <div className="text-xs">
-                    <span className="font-bold text-primary block font-mono text-[10px] uppercase">{f.key}</span>
-                    <span className="text-on-surface dark:text-slate-200">{f.value}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleCopyField(f.key, f.value)}
-                    className="shrink-0 px-3 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant text-xs font-bold text-primary hover:bg-surface-container transition cursor-pointer flex items-center gap-1"
-                  >
-                    {copiedKey === f.key ? <Check className="w-3.5 h-3.5 text-secondary" /> : <Copy className="w-3.5 h-3.5" />}
-                    <span>{copiedKey === f.key ? 'Copied' : 'Copy'}</span>
-                  </button>
-                </div>
-              ))}
-            </div>
-
-            <div className="pt-2 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setIsPreFillModalOpen(false)}
-                className="px-4 py-2 rounded-lg bg-primary text-white text-xs font-bold hover:bg-primary/90 cursor-pointer"
-              >
-                Done
-              </button>
             </div>
           </div>
         </div>
