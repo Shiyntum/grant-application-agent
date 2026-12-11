@@ -1,0 +1,6 @@
+{
+  "name": "GrantFlow AI",
+  "description": "AI-powered grant matchmaker, structured proposal generator, and online grant portal auto-fill workspace for nonprofits.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

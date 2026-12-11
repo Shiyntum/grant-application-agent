@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+
+<html lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>AI Grant Generator — GrantFlow AI</title>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "outline-variant": "#c7c4d8",
+            "background": "#faf8ff",
+            "on-surface": "#131b2e",
+            "on-background": "#131b2e",
+            "primary-fixed": "#e2dfff",
+            "tertiary": "#7e3000",
+            "tertiary-fixed": "#ffdbcc",
+            "surface-container-high": "#e2e7ff",
+            "on-tertiary-fixed": "#351000",
+            "on-error": "#ffffff",
+            "primary-container": "#4f46e5",
+            "tertiary-fixed-dim": "#ffb695",
+            "surface": "#faf8ff",
+            "error": "#ba1a1a",
+            "secondary-fixed-dim": "#4edea3",
+            "on-secondary": "#ffffff",
+            "on-tertiary": "#ffffff",
+            "on-secondary-fixed-variant": "#005236",
+            "surface-dim": "#d2d9f4",
+            "surface-tint": "#4d44e3",
+            "on-primary-container": "#dad7ff",
+            "on-primary-fixed-variant": "#3323cc",
+            "surface-container-low": "#f2f3ff",
+            "on-tertiary-container": "#ffd2be",
+            "on-secondary-container": "#00714d",
+            "error-container": "#ffdad6",
+            "outline": "#777587",
+            "on-error-container": "#93000a",
+            "surface-container": "#eaedff",
+            "secondary-container": "#6cf8bb",
+            "secondary": "#006c49",
+            "inverse-surface": "#283044",
+            "on-surface-variant": "#464555",
+            "secondary-fixed": "#6ffbbe",
+            "on-primary": "#ffffff",
+            "surface-bright": "#faf8ff",
+            "primary": "#3525cd",
+            "inverse-primary": "#c3c0ff",
+            "surface-variant": "#dae2fd",
+            "primary-fixed-dim": "#c3c0ff",
+            "surface-container-lowest": "#ffffff",
+            "inverse-on-surface": "#eef0ff",
+            "tertiary-container": "#a44100",
+            "on-secondary-fixed": "#002113",
+            "on-tertiary-fixed-variant": "#7b2f00",
+            "surface-container-highest": "#dae2fd",
+            "on-primary-fixed": "#0f0069"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.125rem",
+            "lg": "0.25rem",
+            "xl": "0.5rem",
+            "full": "0.75rem"
+          },
+          "spacing": {
+            "space-xs": "0.25rem",
+            "space-sm": "0.5rem",
+            "space-lg": "1.5rem",
+            "gutter": "1.5rem",
+            "space-xl": "2rem",
+            "margin": "2rem",
+            "space-md": "1rem"
+          },
+          "fontFamily": {
+            "headline-sm": ["Inter"],
+            "label-sm": ["Inter"],
+            "body-md": ["Inter"],
+            "title-lg": ["Inter"],
+            "headline-lg": ["Inter"],
+            "title-md": ["Inter"],
+            "body-sm": ["Inter"],
+            "display-lg-mobile": ["Inter"],
+            "label-md": ["Inter"],
+            "label-lg": ["Inter"],
+            "headline-md": ["Inter"],
+            "body-lg": ["Inter"],
+            "display-lg": ["Inter"]
+          },
+          "fontSize": {
+            "headline-sm": ["18px", { "lineHeight": "24px", "letterSpacing": "-0.005em", "fontWeight": "600" }],
+            "label-sm": ["11px", { "lineHeight": "16px", "letterSpacing": "0.03em", "fontWeight": "600" }],
+            "body-md": ["14px", { "lineHeight": "20px", "fontWeight": "400" }],
+            "title-lg": ["16px", { "lineHeight": "24px", "fontWeight": "600" }],
+            "headline-lg": ["28px", { "lineHeight": "36px", "letterSpacing": "-0.015em", "fontWeight": "600" }],
+            "title-md": ["14px", { "lineHeight": "20px", "fontWeight": "600" }],
+            "body-sm": ["13px", { "lineHeight": "18px", "fontWeight": "400" }],
+            "display-lg-mobile": ["28px", { "lineHeight": "36px", "letterSpacing": "-0.02em", "fontWeight": "700" }],
+            "label-md": ["12px", { "lineHeight": "16px", "letterSpacing": "0.01em", "fontWeight": "500" }],
+            "label-lg": ["14px", { "lineHeight": "20px", "fontWeight": "500" }],
+            "headline-md": ["22px", { "lineHeight": "28px", "letterSpacing": "-0.01em", "fontWeight": "600" }],
+            "body-lg": ["16px", { "lineHeight": "24px", "fontWeight": "400" }],
+            "display-lg": ["36px", { "lineHeight": "44px", "letterSpacing": "-0.02em", "fontWeight": "700" }]
+          }
+        }
+      }
+    }
+  </script>
+<style>
+    body {
+      font-family: 'Inter', sans-serif;
+    }
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 20;
+      vertical-align: middle;
+    }
+  </style>
+</head>
+<body class="bg-background text-on-background min-h-screen flex flex-col antialiased">
+<!-- TopAppBar -->
+<header class="sticky top-0 z-30 w-full bg-surface-container-lowest dark:bg-inverse-surface flex justify-between items-center px-6 h-16 shadow-sm">
+<div class="flex items-center gap-3">
+<button aria-label="Toggle navigation" class="md:hidden p-2 -ml-2 rounded-lg text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-all duration-150 active:scale-95" id="mobile-menu-btn" type="button">
+<span class="material-symbols-outlined">menu</span>
+</button>
+<div class="flex items-center gap-2.5">
+<div class="w-8 h-8 rounded-lg bg-primary-container flex items-center justify-center text-on-primary">
+<span class="material-symbols-outlined text-[20px]">auto_awesome</span>
+</div>
+<span class="text-title-lg font-title-lg font-bold tracking-tight text-on-surface dark:text-inverse-on-surface">GrantFlow AI</span>
+</div>
+</div>
+<div class="flex items-center gap-3">
+<button aria-label="Notifications" class="relative p-2 rounded-lg text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-all duration-150 active:scale-95" type="button">
+<span class="material-symbols-outlined">notifications</span>
+<span class="absolute top-2 right-2 w-2 h-2 rounded-full bg-primary-container"></span>
+</button>
+<div class="hidden sm:flex items-center gap-2 pl-2 border-l border-outline-variant">
+<div class="w-8 h-8 rounded-full bg-primary-fixed text-on-primary-fixed-variant flex items-center justify-center font-label-md text-label-md font-semibold">
+          EL
+        </div>
+</div>
+</div>
+</header>
+<!-- Main Shell -->
+<div class="flex flex-1 min-h-0">
+<!-- Mobile Drawer Backdrop -->
+<div class="fixed inset-0 bg-on-surface/30 z-40 hidden md:hidden" id="drawer-backdrop"></div>
+<!-- NavigationDrawer -->
+<aside class="max-md:fixed md:sticky top-16 left-0 z-40 h-[calc(100vh-4rem)] w-60 bg-surface-container-lowest dark:bg-inverse-surface border-r border-outline-variant dark:border-outline flex flex-col px-3 py-4 gap-1 max-md:-translate-x-full md:translate-x-0 transition-transform duration-200 shrink-0" id="nav-drawer">
+<div class="px-3 pb-2 mb-1">
+<span class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Workspace</span>
+</div>
+<a class="flex items-center gap-3 px-3 py-2.5 rounded-lg font-label-lg text-label-lg text-on-surface-variant dark:text-surface-variant hover:bg-surface-container-low dark:hover:bg-surface-container-high hover:text-on-surface dark:hover:text-inverse-on-surface transition-all duration-150 active:scale-[0.98]" href="#">
+<span class="material-symbols-outlined text-[20px]">dashboard</span>
+<span>Dashboard</span>
+</a>
+<a class="flex items-center gap-3 px-3 py-2.5 rounded-lg font-label-lg text-label-lg text-on-surface-variant dark:text-surface-variant hover:bg-surface-container-low dark:hover:bg-surface-container-high hover:text-on-surface dark:hover:text-inverse-on-surface transition-all duration-150 active:scale-[0.98]" href="#">
+<span class="material-symbols-outlined text-[20px]">search</span>
+<span>Grant Matchmaker</span>
+</a>
+<a aria-current="page" class="flex items-center gap-3 px-3 py-2.5 rounded-lg font-label-lg text-label-lg bg-surface-container-low text-primary dark:text-inverse-primary font-semibold border-l-2 border-primary dark:border-inverse-primary transition-all duration-150 active:scale-[0.98]" href="#">
+<span class="material-symbols-outlined text-[20px]" style="font-variation-settings: 'FILL' 1;">auto_awesome</span>
+<span>AI Generator</span>
+</a>
+<a class="flex items-center gap-3 px-3 py-2.5 rounded-lg font-label-lg text-label-lg text-on-surface-variant dark:text-surface-variant hover:bg-surface-container-low dark:hover:bg-surface-container-high hover:text-on-surface dark:hover:text-inverse-on-surface transition-all duration-150 active:scale-[0.98]" href="#">
+<span class="material-symbols-outlined text-[20px]">database</span>
+<span>NGO Database</span>
+</a>
+<a class="flex items-center gap-3 px-3 py-2.5 rounded-lg font-label-lg text-label-lg text-on-surface-variant dark:text-surface-variant hover:bg-surface-container-low dark:hover:bg-surface-container-high hover:text-on-surface dark:hover:text-inverse-on-surface transition-all duration-150 active:scale-[0.98]" href="#">
+<span class="material-symbols-outlined text-[20px]">settings</span>
+<span>Settings</span>
+</a>
+<div class="mt-auto pt-4 border-t border-outline-variant/60 px-3">
+<div class="rounded-xl bg-surface-container-low p-3">
+<div class="flex items-center justify-between mb-1">
+<span class="font-label-sm text-label-sm text-on-surface-variant">Monthly AI Credits</span>
+<span class="font-label-sm text-label-sm text-primary font-semibold">84%</span>
+</div>
+<div class="w-full h-1.5 bg-surface-container-high rounded-full overflow-hidden">
+<div class="h-full bg-primary-container rounded-full" style="width: 84%;"></div>
+</div>
+</div>
+</div>
+</aside>
+<!-- Main Content Canvas -->
+<main class="flex-1 min-w-0 p-4 md:p-6 lg:p-8">
+<div class="max-w-7xl mx-auto space-y-6">
+<!-- Page Header -->
+<div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+<div>
+<div class="flex items-center gap-2.5 mb-1">
+<h1 class="font-headline-lg text-headline-lg text-on-surface">AI Grant Generator</h1>
+<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-primary-fixed text-on-primary-fixed-variant font-label-sm text-label-sm">
+<span class="material-symbols-outlined text-[14px]">verified</span>
+                Compliance-Ready
+              </span>
+</div>
+<p class="font-body-md text-body-md text-on-surface-variant">
+              Synthesize your organization’s impact history with funder RFP requirements to draft structured, submission-ready proposals.
+            </p>
+</div>
+</div>
+<!-- 2-Column Desktop Workspace -->
+<div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+<!-- Left Column: Inputs & Generate Action -->
+<div class="lg:col-span-5 space-y-6">
+<!-- Organization Profile & History -->
+<div class="bg-surface-container-lowest border border-outline-variant rounded-xl p-6 flex flex-col">
+<div class="flex items-center justify-between mb-3">
+<label class="font-title-md text-title-md text-on-surface flex items-center gap-2" for="org-profile">
+<span class="material-symbols-outlined text-primary text-[20px]">corporate_fare</span>
+                Organization Profile &amp; History
+              </label>
+<span class="font-label-sm text-label-sm text-on-surface-variant">Pre-filled from Profile</span>
+</div>
+<textarea class="w-full flex-1 rounded-lg border border-outline-variant bg-surface-container-lowest p-3.5 font-body-md text-body-md text-on-surface placeholder:text-outline focus:border-primary-container focus:ring-2 focus:ring-primary-container/20 focus:outline-none resize-y" id="org-profile" rows="7">CleanWater Collective is a 501(c)(3) non-governmental organization founded in 2016, dedicated to expanding climate-resilient potable water access across rural East Africa. Over the past 8 years, we have installed 142 solar-powered filtration stations serving 185,000+ residents, achieving a 94% five-year operational uptime rate and reducing waterborne illness incidence by 62% in partner districts. Our audited FY2024 operating budget is $3.4M with an 88% program-to-overhead efficiency ratio.</textarea>
+<div class="mt-3 flex items-center justify-between text-on-surface-variant font-label-md text-label-md">
+<span>Includes 501(c)(3) status &amp; impact metrics</span>
+<span id="org-char-count">472 chars</span>
+</div>
+</div>
+<!-- Grant Prompt & Requirements -->
+<div class="bg-surface-container-lowest border border-outline-variant rounded-xl p-6 flex flex-col">
+<div class="flex items-center justify-between mb-3">
+<label class="font-title-md text-title-md text-on-surface flex items-center gap-2" for="grant-prompt">
+<span class="material-symbols-outlined text-primary text-[20px]">assignment</span>
+                Grant Prompt &amp; Requirements
+              </label>
+<span class="font-label-sm text-label-sm text-on-surface-variant">RFP / Funder Criteria</span>
+</div>
+<div class="mb-3 space-y-2.5"><div class="inline-flex p-1 rounded-lg bg-surface-container-low border border-outline-variant"><button class="px-3 py-1.5 rounded-md bg-surface-container-lowest text-on-surface font-label-md text-label-md font-semibold shadow-sm" type="button">RFP / Prompt</button><button class="px-3 py-1.5 rounded-md text-on-surface-variant font-label-md text-label-md font-medium hover:text-on-surface transition-colors" type="button">Online Form URL</button></div><div class="p-3 rounded-lg bg-surface-container-low/60 border border-outline-variant space-y-2"><div class="flex flex-col sm:flex-row gap-2"><div class="relative flex-1"><span class="material-symbols-outlined text-on-surface-variant text-[18px] absolute left-3 top-2.5">link</span><input class="w-full rounded-lg border border-outline-variant bg-surface-container-lowest pl-9 pr-3 py-2 font-body-sm text-body-sm text-on-surface placeholder:text-outline focus:border-primary-container focus:ring-2 focus:ring-primary-container/20 focus:outline-none" placeholder="Paste online grant form URL (e.g. grants.gov/apply/...)" type="url"/></div><button class="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-primary-fixed text-on-primary-fixed-variant font-label-md text-label-md font-semibold hover:bg-primary-container hover:text-on-primary transition-colors shrink-0" type="button"><span class="material-symbols-outlined text-[16px]">database</span><span>Auto-Fill from NGO DB</span></button></div><div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-surface-container-lowest border border-outline-variant text-on-surface-variant font-label-sm text-label-sm"><span class="w-1.5 h-1.5 rounded-full bg-secondary"></span><span>Detects unique form fields &amp; auto-fills from NGO Database</span></div></div></div><textarea class="w-full flex-1 rounded-lg border border-outline-variant bg-surface-container-lowest p-3.5 font-body-md text-body-md text-on-surface placeholder:text-outline focus:border-primary-container focus:ring-2 focus:ring-primary-container/20 focus:outline-none resize-y" id="grant-prompt" placeholder="Paste the funder's RFP guidelines, award ceiling, target outcomes, and evaluation rubric..." rows="7">Funder: Global Resilience &amp; Infrastructure Fund (2025 Cycle). Award Ceiling: $250,000 over 18 months. Focus Area: Climate-adaptive community water infrastructure with local maintenance capacity building. Required deliverables: 1) Baseline hydrological &amp; community needs assessment, 2) Deployment of at least 12 solar-powered micro-grids, 3) Training of 36 local technicians, and 4) Quarterly M&amp;E reporting with transparent unit-cost breakdown.</textarea>
+<div class="mt-3 flex items-center justify-between text-on-surface-variant font-label-md text-label-md">
+<span>Target Award: $250,000 • 18 Months</span>
+<span id="prompt-char-count">418 chars</span>
+</div>
+</div>
+<!-- Primary Generate Action Bar -->
+<div class="flex flex-col gap-4 bg-surface-container-low border border-outline-variant rounded-xl px-6 py-4">
+<div class="flex items-center gap-3 text-on-surface-variant font-body-sm text-body-sm">
+<span class="material-symbols-outlined text-primary text-[20px]">shield_with_heart</span>
+<span>All generated drafts cite your verified organizational metrics and align with funder rubrics.</span>
+</div>
+<button class="w-full inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-lg bg-primary-container text-on-primary font-label-lg text-label-lg font-semibold hover:bg-primary transition-all duration-150 active:scale-[0.98] shadow-sm" id="generate-btn" type="button">
+<span class="material-symbols-outlined text-[20px]">auto_awesome</span>
+<span id="generate-btn-text">Generate Proposal</span>
+</button>
+</div>
+</div>
+<!-- Right Column: Generated Proposal Preview & AI Assistant -->
+<div class="lg:col-span-7 space-y-6">
+<!-- Generated Multi-Section Grant Proposal Preview -->
+<section class="bg-surface-container-lowest border border-outline-variant rounded-xl overflow-hidden" id="proposal-preview">
+<!-- Preview Header -->
+<div class="px-6 py-5 border-b border-outline-variant bg-surface-container-low/60 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+<div>
+<div class="flex flex-wrap items-center gap-2.5 mb-1">
+<span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-secondary-container text-on-secondary-fixed font-label-sm text-label-sm">
+<span class="w-1.5 h-1.5 rounded-full bg-secondary"></span>
+                  AI Draft Ready
+                </span>
+<span class="font-label-md text-label-md text-on-surface-variant">Confidence Score: <strong class="text-on-surface">96%</strong></span>
+<span class="font-label-md text-label-md text-on-surface-variant">•</span>
+<span class="font-label-md text-label-md text-on-surface-variant">1,240 words</span>
+</div>
+<h2 class="font-headline-sm text-headline-sm text-on-surface">
+                Climate-Resilient Rural Water Micro-Grids — Global Resilience Fund 2025
+              </h2>
+</div>
+<div class="flex items-center gap-2.5 shrink-0">
+<button class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-outline-variant bg-surface-container-lowest text-on-surface font-label-md text-label-md font-semibold hover:bg-surface-container-low transition-all duration-150 active:scale-[0.98]" onclick="handleExport('Text')" type="button">
+<span class="material-symbols-outlined text-[18px]">description</span>
+<span>Export Text</span>
+</button>
+<button class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-primary-container text-on-primary font-label-md text-label-md font-semibold hover:bg-primary transition-all duration-150 active:scale-[0.98]" onclick="handleExport('PDF')" type="button">
+<span class="material-symbols-outlined text-[18px]">picture_as_pdf</span>
+<span>Export PDF</span>
+</button>
+</div>
+</div>
+<!-- Collapsible Structured Sections -->
+<div class="divide-y divide-outline-variant">
+<!-- Section 1: Executive Summary -->
+<details class="group" open="">
+<summary class="flex items-center justify-between px-6 py-4 cursor-pointer select-none hover:bg-surface-container-low/50 transition-colors">
+<div class="flex items-center gap-3">
+<span class="w-7 h-7 rounded-lg bg-primary-fixed text-on-primary-fixed-variant flex items-center justify-center font-label-md text-label-md font-semibold">01</span>
+<h3 class="font-title-lg text-title-lg text-on-surface">Executive Summary</h3>
+</div>
+<span class="material-symbols-outlined text-on-surface-variant group-open:rotate-180 transition-transform duration-200">expand_more</span>
+</summary>
+<div class="px-6 pb-6 pt-2 space-y-3 font-body-md text-body-md text-on-surface-variant leading-relaxed">
+<p>
+                  CleanWater Collective respectfully requests <strong class="text-on-surface">$250,000 over 18 months</strong> from the Global Resilience &amp; Infrastructure Fund to deploy 12 solar-powered potable water micro-grids across drought-vulnerable rural districts in East Africa. Building on our 8-year track record of 142 operational stations and a 94% five-year uptime rate, this initiative will deliver reliable, climate-adaptive water access to approximately 18,000 residents.
+                </p>
+<p>
+                  To ensure long-term sustainability beyond grant completion, our model pairs hardware deployment with accredited technical training for 36 local community operators—directly addressing the primary cause of rural water infrastructure failure.
+                </p>
+</div>
+</details>
+<!-- Section 2: Project Plan -->
+<details class="group" open="">
+<summary class="flex items-center justify-between px-6 py-4 cursor-pointer select-none hover:bg-surface-container-low/50 transition-colors">
+<div class="flex items-center gap-3">
+<span class="w-7 h-7 rounded-lg bg-primary-fixed text-on-primary-fixed-variant flex items-center justify-center font-label-md text-label-md font-semibold">02</span>
+<h3 class="font-title-lg text-title-lg text-on-surface">Project Plan</h3>
+</div>
+<span class="material-symbols-outlined text-on-surface-variant group-open:rotate-180 transition-transform duration-200">expand_more</span>
+</summary>
+<div class="px-6 pb-6 pt-2 space-y-4">
+<div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+<div class="p-4 rounded-lg border border-outline-variant bg-surface-container-low/40">
+<span class="font-label-sm text-label-sm text-primary uppercase">Phase 1 • Months 1–4</span>
+<h4 class="font-title-md text-title-md text-on-surface mt-1 mb-1.5">Hydrological Assessment</h4>
+<p class="font-body-sm text-body-sm text-on-surface-variant">Conduct aquifer mapping, water quality baselines, and community governance agreements across 12 target villages.</p>
+</div>
+<div class="p-4 rounded-lg border border-outline-variant bg-surface-container-low/40">
+<span class="font-label-sm text-label-sm text-primary uppercase">Phase 2 • Months 5–12</span>
+<h4 class="font-title-md text-title-md text-on-surface mt-1 mb-1.5">Micro-Grid Deployment</h4>
+<p class="font-body-sm text-body-sm text-on-surface-variant">Install 12 solar-powered filtration stations with remote IoT flow-rate telemetry and automated chlorine dosing.</p>
+</div>
+<div class="p-4 rounded-lg border border-outline-variant bg-surface-container-low/40">
+<span class="font-label-sm text-label-sm text-primary uppercase">Phase 3 • Months 13–18</span>
+<h4 class="font-title-md text-title-md text-on-surface mt-1 mb-1.5">Capacity &amp; M&amp;E Handover</h4>
+<p class="font-body-sm text-body-sm text-on-surface-variant">Certify 36 local technicians, establish village maintenance funds, and deliver quarterly impact audits.</p>
+</div>
+</div>
+</div>
+</details>
+<!-- Section 3: Budget -->
+<details class="group" open="">
+<summary class="flex items-center justify-between px-6 py-4 cursor-pointer select-none hover:bg-surface-container-low/50 transition-colors">
+<div class="flex items-center gap-3">
+<span class="w-7 h-7 rounded-lg bg-primary-fixed text-on-primary-fixed-variant flex items-center justify-center font-label-md text-label-md font-semibold">03</span>
+<h3 class="font-title-lg text-title-lg text-on-surface">Budget</h3>
+</div>
+<span class="material-symbols-outlined text-on-surface-variant group-open:rotate-180 transition-transform duration-200">expand_more</span>
+</summary>
+<div class="px-6 pb-6 pt-2">
+<div class="overflow-x-auto border border-outline-variant rounded-lg">
+<table class="w-full text-left border-collapse">
+<thead>
+<tr class="bg-surface-container-low border-b border-outline-variant">
+<th class="py-2.5 px-4 font-label-sm text-label-sm text-on-surface-variant uppercase">Category</th>
+<th class="py-2.5 px-4 font-label-sm text-label-sm text-on-surface-variant uppercase">Description</th>
+<th class="py-2.5 px-4 font-label-sm text-label-sm text-on-surface-variant uppercase text-right">Allocation</th>
+</tr>
+</thead>
+<tbody class="divide-y divide-outline-variant font-body-sm text-body-sm">
+<tr class="hover:bg-surface-container-low/40">
+<td class="py-3 px-4 font-medium text-on-surface">Hardware &amp; Solar Micro-Grids</td>
+<td class="py-3 px-4 text-on-surface-variant">12 solar pumping &amp; filtration units ($12,500/unit)</td>
+<td class="py-3 px-4 text-right font-medium text-on-surface">$150,000</td>
+</tr>
+<tr class="hover:bg-surface-container-low/40">
+<td class="py-3 px-4 font-medium text-on-surface">Technician Training</td>
+<td class="py-3 px-4 text-on-surface-variant">Accredited curriculum &amp; toolkits for 36 local operators</td>
+<td class="py-3 px-4 text-right font-medium text-on-surface">$42,000</td>
+</tr>
+<tr class="hover:bg-surface-container-low/40">
+<td class="py-3 px-4 font-medium text-on-surface">Hydrological &amp; M&amp;E</td>
+<td class="py-3 px-4 text-on-surface-variant">Baseline surveys, IoT telemetry, and quarterly audits</td>
+<td class="py-3 px-4 text-right font-medium text-on-surface">$33,000</td>
+</tr>
+<tr class="hover:bg-surface-container-low/40">
+<td class="py-3 px-4 font-medium text-on-surface">Program Administration</td>
+<td class="py-3 px-4 text-on-surface-variant">10% indirect &amp; compliance overhead</td>
+<td class="py-3 px-4 text-right font-medium text-on-surface">$25,000</td>
+</tr>
+<tr class="bg-surface-container-low/60 font-semibold">
+<td class="py-3 px-4 text-on-surface" colspan="2">Total Requested Grant</td>
+<td class="py-3 px-4 text-right text-primary">$250,000</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+</details>
+</div>
+<!-- Preview Footer -->
+<div class="px-6 py-4 border-t border-outline-variant bg-surface-container-low/40 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+<span class="font-body-sm text-body-sm text-on-surface-variant">
+              Last generated just now • Ready for final review
+            </span>
+<div class="flex items-center gap-2.5">
+<button class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-outline-variant bg-surface-container-lowest text-on-surface font-label-md text-label-md font-semibold hover:bg-surface-container-low transition-all duration-150 active:scale-[0.98]" onclick="handleExport('Text')" type="button">
+<span class="material-symbols-outlined text-[18px]">description</span>
+<span>Export Text</span>
+</button>
+<button class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-primary-container text-on-primary font-label-md text-label-md font-semibold hover:bg-primary transition-all duration-150 active:scale-[0.98]" onclick="handleExport('PDF')" type="button">
+<span class="material-symbols-outlined text-[18px]">picture_as_pdf</span>
+<span>Export PDF</span>
+</button>
+</div>
+</div>
+</section>
+<!-- AI Grant Assistant • Format & Correction -->
+<section class="bg-surface-container-lowest border border-outline-variant rounded-xl overflow-hidden" id="ai-correction-chatbot"><div class="px-6 py-4 border-b border-outline-variant bg-surface-container-low/60 flex items-center justify-between"><div class="flex items-center gap-2.5"><div class="w-8 h-8 rounded-lg bg-primary-fixed text-on-primary-fixed-variant flex items-center justify-center"><span class="material-symbols-outlined text-[18px]">smart_toy</span></div><div><h3 class="font-title-md text-title-md text-on-surface">AI Grant Assistant • Format &amp; Correction</h3><p class="font-label-sm text-label-sm text-on-surface-variant">Instant length, tone, and budget recalibration</p></div></div><span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-secondary-container text-on-secondary-fixed font-label-sm text-label-sm"><span class="w-1.5 h-1.5 rounded-full bg-secondary"></span>Online</span></div><div class="p-6 space-y-4 bg-surface-container-low/30"><div class="flex justify-end"><div class="max-w-xl rounded-xl bg-primary-container text-on-primary px-4 py-3 font-body-sm text-body-sm shadow-sm">Shorten Executive Summary to 200 words to fit the online form limit and adjust indirect costs to 12%.</div></div><div class="flex items-start gap-3"><div class="w-7 h-7 rounded-lg bg-primary-fixed text-on-primary-fixed-variant flex items-center justify-center shrink-0 mt-0.5"><span class="material-symbols-outlined text-[16px]">auto_awesome</span></div><div class="max-w-xl rounded-xl bg-surface-container-lowest border border-outline-variant px-4 py-3 font-body-sm text-body-sm text-on-surface shadow-sm">Updated Executive Summary (194 words) and recalculated Budget indirect overhead to 12%. Ready to sync with form.</div></div></div><div class="px-6 py-4 border-t border-outline-variant bg-surface-container-lowest flex items-center gap-3"><input class="flex-1 rounded-lg border border-outline-variant bg-surface-container-low/40 px-3.5 py-2.5 font-body-md text-body-md text-on-surface placeholder:text-outline focus:border-primary-container focus:ring-2 focus:ring-primary-container/20 focus:outline-none" placeholder="Ask AI to correct, reformat, or adjust..." type="text"/><button class="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg bg-primary-container text-on-primary font-label-md text-label-md font-semibold hover:bg-primary transition-all duration-150 active:scale-[0.98]" type="button"><span class="material-symbols-outlined text-[18px]">send</span><span>Send</span></button></div></section>
+</div>
+</div>
+</div>
+</main>
+</div>
+<!-- Toast Notification -->
+<div class="fixed bottom-5 right-5 z-50 hidden items-center gap-2.5 px-4 py-3 rounded-lg bg-inverse-surface text-inverse-on-surface shadow-lg font-body-sm text-body-sm" id="toast">
+<span class="material-symbols-outlined text-secondary-fixed text-[18px]">check_circle</span>
+<span id="toast-message">Action completed</span>
+</div>
+<script>
+    // Mobile Navigation Drawer Toggle
+    const mobileMenuBtn = document.getElementById('mobile-menu-btn');
+    const navDrawer = document.getElementById('nav-drawer');
+    const drawerBackdrop = document.getElementById('drawer-backdrop');
+
+    function toggleDrawer() {
+      const isOpen = !navDrawer.classList.contains('max-md:-translate-x-full');
+      if (isOpen) {
+        navDrawer.classList.add('max-md:-translate-x-full');
+        drawerBackdrop.classList.add('hidden');
+      } else {
+        navDrawer.classList.remove('max-md:-translate-x-full');
+        drawerBackdrop.classList.remove('hidden');
+      }
+    }
+
+    mobileMenuBtn.addEventListener('click', toggleDrawer);
+    drawerBackdrop.addEventListener('click', toggleDrawer);
+
+    // Live Character Counters
+    const orgProfile = document.getElementById('org-profile');
+    const orgCharCount = document.getElementById('org-char-count');
+    const grantPrompt = document.getElementById('grant-prompt');
+    const promptCharCount = document.getElementById('prompt-char-count');
+
+    orgProfile.addEventListener('input', () => {
+      orgCharCount.textContent = `${orgProfile.value.length} chars`;
+    });
+
+    grantPrompt.addEventListener('input', () => {
+      promptCharCount.textContent = `${grantPrompt.value.length} chars`;
+    });
+
+    // Toast Helper
+    function showToast(message) {
+      const toast = document.getElementById('toast');
+      const toastMessage = document.getElementById('toast-message');
+      toastMessage.textContent = message;
+      toast.classList.remove('hidden');
+      toast.classList.add('flex');
+      setTimeout(() => {
+        toast.classList.add('hidden');
+        toast.classList.remove('flex');
+      }, 3000);
+    }
+
+    // Generate Proposal Interaction
+    const generateBtn = document.getElementById('generate-btn');
+    const generateBtnText = document.getElementById('generate-btn-text');
+    const proposalPreview = document.getElementById('proposal-preview');
+
+    generateBtn.addEventListener('click', () => {
+      generateBtn.disabled = true;
+      generateBtnText.textContent = 'Generating Proposal...';
+      proposalPreview.classList.add('opacity-60');
+
+      setTimeout(() => {
+        generateBtn.disabled = false;
+        generateBtnText.textContent = 'Generate Proposal';
+        proposalPreview.classList.remove('opacity-60');
+        proposalPreview.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        showToast('Proposal draft updated with latest inputs.');
+      }, 800);
+    });
+
+    // Export Handler
+    function handleExport(format) {
+      showToast(`Exporting proposal as ${format}...`);
+    }
+  </script>
+</body></html>

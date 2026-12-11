@@ -1,0 +1,544 @@
+<!DOCTYPE html>
+
+<html lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Grant Matchmaker — GrantFlow AI</title>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "outline-variant": "#c7c4d8",
+            "background": "#faf8ff",
+            "on-surface": "#131b2e",
+            "on-background": "#131b2e",
+            "primary-fixed": "#e2dfff",
+            "tertiary": "#7e3000",
+            "tertiary-fixed": "#ffdbcc",
+            "surface-container-high": "#e2e7ff",
+            "on-tertiary-fixed": "#351000",
+            "on-error": "#ffffff",
+            "primary-container": "#4f46e5",
+            "tertiary-fixed-dim": "#ffb695",
+            "surface": "#faf8ff",
+            "error": "#ba1a1a",
+            "secondary-fixed-dim": "#4edea3",
+            "on-secondary": "#ffffff",
+            "on-tertiary": "#ffffff",
+            "on-secondary-fixed-variant": "#005236",
+            "surface-dim": "#d2d9f4",
+            "surface-tint": "#4d44e3",
+            "on-primary-container": "#dad7ff",
+            "on-primary-fixed-variant": "#3323cc",
+            "surface-container-low": "#f2f3ff",
+            "on-tertiary-container": "#ffd2be",
+            "on-secondary-container": "#00714d",
+            "error-container": "#ffdad6",
+            "outline": "#777587",
+            "on-error-container": "#93000a",
+            "surface-container": "#eaedff",
+            "secondary-container": "#6cf8bb",
+            "secondary": "#006c49",
+            "inverse-surface": "#283044",
+            "on-surface-variant": "#464555",
+            "secondary-fixed": "#6ffbbe",
+            "on-primary": "#ffffff",
+            "surface-bright": "#faf8ff",
+            "primary": "#3525cd",
+            "inverse-primary": "#c3c0ff",
+            "surface-variant": "#dae2fd",
+            "primary-fixed-dim": "#c3c0ff",
+            "surface-container-lowest": "#ffffff",
+            "inverse-on-surface": "#eef0ff",
+            "tertiary-container": "#a44100",
+            "on-secondary-fixed": "#002113",
+            "on-tertiary-fixed-variant": "#7b2f00",
+            "surface-container-highest": "#dae2fd",
+            "on-primary-fixed": "#0f0069"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.125rem",
+            "lg": "0.25rem",
+            "xl": "0.5rem",
+            "full": "0.75rem"
+          },
+          "spacing": {
+            "space-xs": "0.25rem",
+            "space-sm": "0.5rem",
+            "space-lg": "1.5rem",
+            "gutter": "1.5rem",
+            "space-xl": "2rem",
+            "margin": "2rem",
+            "space-md": "1rem"
+          },
+          "fontFamily": {
+            "headline-sm": ["Inter"],
+            "label-sm": ["Inter"],
+            "body-md": ["Inter"],
+            "title-lg": ["Inter"],
+            "headline-lg": ["Inter"],
+            "title-md": ["Inter"],
+            "body-sm": ["Inter"],
+            "display-lg-mobile": ["Inter"],
+            "label-md": ["Inter"],
+            "label-lg": ["Inter"],
+            "headline-md": ["Inter"],
+            "body-lg": ["Inter"],
+            "display-lg": ["Inter"]
+          },
+          "fontSize": {
+            "headline-sm": ["18px", { "lineHeight": "24px", "letterSpacing": "-0.005em", "fontWeight": "600" }],
+            "label-sm": ["11px", { "lineHeight": "16px", "letterSpacing": "0.03em", "fontWeight": "600" }],
+            "body-md": ["14px", { "lineHeight": "20px", "fontWeight": "400" }],
+            "title-lg": ["16px", { "lineHeight": "24px", "fontWeight": "600" }],
+            "headline-lg": ["28px", { "lineHeight": "36px", "letterSpacing": "-0.015em", "fontWeight": "600" }],
+            "title-md": ["14px", { "lineHeight": "20px", "fontWeight": "600" }],
+            "body-sm": ["13px", { "lineHeight": "18px", "fontWeight": "400" }],
+            "display-lg-mobile": ["28px", { "lineHeight": "36px", "letterSpacing": "-0.02em", "fontWeight": "700" }],
+            "label-md": ["12px", { "lineHeight": "16px", "letterSpacing": "0.01em", "fontWeight": "500" }],
+            "label-lg": ["14px", { "lineHeight": "20px", "fontWeight": "500" }],
+            "headline-md": ["22px", { "lineHeight": "28px", "letterSpacing": "-0.01em", "fontWeight": "600" }],
+            "body-lg": ["16px", { "lineHeight": "24px", "fontWeight": "400" }],
+            "display-lg": ["36px", { "lineHeight": "44px", "letterSpacing": "-0.02em", "fontWeight": "700" }]
+          }
+        }
+      }
+    }
+  </script>
+<style>
+    body {
+      font-family: 'Inter', sans-serif;
+    }
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+      vertical-align: middle;
+    }
+  </style>
+<style>
+    body {
+      min-height: max(884px, 100dvh);
+    }
+  </style>
+</head>
+<body class="bg-background text-on-background min-h-screen flex flex-col">
+<!-- TopAppBar -->
+<header class="sticky top-0 z-30 docked full-width bg-surface-container-lowest dark:bg-inverse-surface border-b border-outline-variant dark:border-outline">
+<div class="flex justify-between items-center w-full px-6 h-16">
+<div class="flex items-center gap-3">
+<button aria-label="Toggle navigation menu" class="lg:hidden p-2 rounded-lg text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-all duration-150 active:scale-95" id="mobile-menu-btn" type="button">
+<span class="material-symbols-outlined" data-icon="menu">menu</span>
+</button>
+<div class="flex items-center gap-2.5">
+<div class="w-8 h-8 rounded-lg bg-primary-container flex items-center justify-center text-on-primary">
+<span class="material-symbols-outlined text-[18px]" data-icon="auto_awesome">auto_awesome</span>
+</div>
+<span class="text-title-lg font-title-lg text-on-surface dark:text-inverse-on-surface font-bold tracking-tight">GrantFlow AI</span>
+</div>
+</div>
+<div class="flex items-center gap-3">
+<button aria-label="Notifications" class="relative p-2 rounded-lg text-on-surface-variant dark:text-surface-variant hover:bg-surface-container-low dark:hover:bg-surface-container-high hover:text-on-surface dark:hover:text-inverse-on-surface transition-all duration-150 active:scale-95" type="button">
+<span class="material-symbols-outlined" data-icon="notifications">notifications</span>
+<span class="absolute top-2 right-2 w-2 h-2 rounded-full bg-primary-container"></span>
+</button>
+<div class="hidden sm:flex items-center gap-2.5 pl-3 border-l border-outline-variant">
+<div class="w-8 h-8 rounded-full bg-primary-fixed text-on-primary-fixed-variant flex items-center justify-center font-label-md text-label-md font-semibold">
+            JD
+          </div>
+<div class="hidden md:block text-left">
+<p class="font-label-md text-label-md text-on-surface font-semibold leading-none">Jordan Davis</p>
+<p class="font-body-sm text-body-sm text-on-surface-variant">Program Director</p>
+</div>
+</div>
+</div>
+</div>
+</header>
+<div class="flex flex-1 relative">
+<!-- Mobile Drawer Backdrop -->
+<div aria-hidden="true" class="fixed inset-0 bg-on-surface/30 z-40 hidden lg:hidden" id="drawer-backdrop"></div>
+<!-- NavigationDrawer -->
+<aside class="fixed top-0 lg:top-16 left-0 z-50 lg:z-20 h-screen lg:h-[calc(100vh-4rem)] w-60 bg-surface-container-lowest dark:bg-inverse-surface border-r border-outline-variant dark:border-outline transform -translate-x-full lg:translate-x-0 transition-transform duration-200 ease-in-out shrink-0" id="nav-drawer">
+<nav aria-label="Main Navigation" class="flex flex-col h-full px-3 py-4 gap-1">
+<div class="lg:hidden flex items-center justify-between px-3 pb-4 mb-2 border-b border-outline-variant">
+<span class="text-title-lg font-title-lg text-on-surface dark:text-inverse-on-surface font-bold">GrantFlow AI</span>
+<button aria-label="Close navigation menu" class="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-low" id="close-drawer-btn" type="button">
+<span class="material-symbols-outlined">close</span>
+</button>
+</div>
+<a class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-label-lg font-label-lg text-on-surface-variant dark:text-surface-variant hover:bg-surface-container-low dark:hover:bg-surface-container-high hover:text-on-surface dark:hover:text-inverse-on-surface transition-all duration-150 active:scale-[0.98]" href="#">
+<span class="material-symbols-outlined text-[20px]" data-icon="dashboard">dashboard</span>
+<span>Dashboard</span>
+</a>
+<a aria-current="page" class="flex items-center gap-3 px-3 py-2.5 rounded-r-lg text-label-lg font-label-lg text-primary dark:text-inverse-primary font-semibold border-l-2 border-primary dark:border-inverse-primary bg-surface-container-low/70 hover:bg-surface-container-low dark:hover:bg-surface-container-high transition-all duration-150 active:scale-[0.98]" href="#">
+<span class="material-symbols-outlined text-[20px]" data-icon="search">search</span>
+<span>Grant Matchmaker</span>
+</a>
+<a class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-label-lg font-label-lg text-on-surface-variant dark:text-surface-variant hover:bg-surface-container-low dark:hover:bg-surface-container-high hover:text-on-surface dark:hover:text-inverse-on-surface transition-all duration-150 active:scale-[0.98]" href="#">
+<span class="material-symbols-outlined text-[20px]" data-icon="auto_awesome">auto_awesome</span>
+<span>AI Generator</span>
+</a>
+<a class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-label-lg font-label-lg text-on-surface-variant dark:text-surface-variant hover:bg-surface-container-low dark:hover:bg-surface-container-high hover:text-on-surface dark:hover:text-inverse-on-surface transition-all duration-150 active:scale-[0.98]" href="#">
+<span class="material-symbols-outlined text-[20px]" data-icon="database">database</span>
+<span>NGO Database</span>
+</a>
+<a class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-label-lg font-label-lg text-on-surface-variant dark:text-surface-variant hover:bg-surface-container-low dark:hover:bg-surface-container-high hover:text-on-surface dark:hover:text-inverse-on-surface transition-all duration-150 active:scale-[0.98]" href="#">
+<span class="material-symbols-outlined text-[20px]" data-icon="settings">settings</span>
+<span>Settings</span>
+</a>
+<div class="mt-auto pt-4 border-t border-outline-variant px-2">
+<div class="p-3 rounded-xl bg-surface-container-low border border-outline-variant">
+<p class="font-label-md text-label-md text-on-surface font-semibold">Q4 Funding Cycle</p>
+<p class="font-body-sm text-body-sm text-on-surface-variant mt-0.5">14 high-fit grants expire within 45 days.</p>
+</div>
+</div>
+</nav>
+</aside>
+<!-- Main Content Canvas -->
+<main class="flex-1 min-w-0 px-6 lg:px-8 py-6 lg:py-8 lg:ml-60">
+<div class="w-full space-y-6">
+<!-- Page Header -->
+<div>
+<h1 class="font-headline-lg text-headline-lg text-on-surface">Grant Matchmaker</h1>
+<p class="font-body-md text-body-md text-on-surface-variant mt-1">
+            AI-curated funding opportunities aligned with your organization's mission, capacity, and compliance profile.
+          </p>
+</div>
+<!-- Summary KPI Cards -->
+<section class="grid grid-cols-1 sm:grid-cols-2 gap-6">
+<div class="px-6 py-5 rounded-xl bg-surface-container-lowest border border-outline-variant flex items-center gap-4">
+<div class="w-11 h-11 rounded-xl bg-primary-fixed/60 flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-primary text-[22px]">verified</span>
+</div>
+<div>
+<p class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">MATCHED GRANTS</p>
+<p class="font-headline-md text-headline-md text-on-surface mt-0.5" id="grant-count">6 Opportunities</p>
+</div>
+</div>
+<div class="px-6 py-5 rounded-xl bg-surface-container-lowest border border-outline-variant flex items-center gap-4">
+<div class="w-11 h-11 rounded-xl bg-secondary-container/50 flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-secondary text-[22px]">payments</span>
+</div>
+<div>
+<p class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">TOTAL POTENTIAL</p>
+<p class="font-headline-md text-headline-md text-on-surface mt-0.5">$1,225,000</p>
+</div>
+</div>
+</section>
+<!-- Search Bar & Filter Chips -->
+<section class="bg-surface-container-lowest border border-outline-variant rounded-xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+<div class="relative flex-1 max-w-xl">
+<span class="material-symbols-outlined absolute left-3.5 top-1/2 -translate-y-1/2 text-on-surface-variant text-[20px]">search</span>
+<input class="w-full pl-10 pr-4 py-2.5 rounded-lg border border-outline-variant bg-surface-container-lowest text-on-surface font-body-md text-body-md placeholder:text-on-surface-variant focus:outline-none focus:ring-2 focus:ring-primary-container focus:border-primary-container transition-all" id="grant-search" placeholder="Search grants by name, funder, or focus area..." type="text"/>
+</div>
+<div aria-label="Filter grants by category" class="flex flex-wrap items-center gap-2" role="group">
+<span class="font-label-md text-label-md text-on-surface-variant mr-1">Filter:</span>
+<button class="filter-chip px-3.5 py-1.5 rounded-full font-label-md text-label-md bg-primary-container text-on-primary transition-all duration-150" data-filter="All" type="button">
+            All
+          </button>
+<button class="filter-chip px-3.5 py-1.5 rounded-full font-label-md text-label-md bg-surface-container-low text-on-surface-variant border border-outline-variant hover:bg-surface-container hover:text-on-surface transition-all duration-150" data-filter="Foundation" type="button">
+            Foundation
+          </button>
+<button class="filter-chip px-3.5 py-1.5 rounded-full font-label-md text-label-md bg-surface-container-low text-on-surface-variant border border-outline-variant hover:bg-surface-container hover:text-on-surface transition-all duration-150" data-filter="Government" type="button">
+            Government
+          </button>
+<button class="filter-chip px-3.5 py-1.5 rounded-full font-label-md text-label-md bg-surface-container-low text-on-surface-variant border border-outline-variant hover:bg-surface-container hover:text-on-surface transition-all duration-150" data-filter="Climate" type="button">
+            Climate
+          </button>
+<button class="filter-chip px-3.5 py-1.5 rounded-full font-label-md text-label-md bg-surface-container-low text-on-surface-variant border border-outline-variant hover:bg-surface-container hover:text-on-surface transition-all duration-150" data-filter="Education" type="button">
+            Education
+          </button>
+</div>
+</section>
+<!-- Desktop 3-Column Grant Cards Grid -->
+<section class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6" id="grants-list">
+<!-- Grant 1 -->
+<article class="grant-row bg-surface-container-lowest border border-outline-variant rounded-xl p-6 flex flex-col justify-between gap-5 hover:border-primary/40 hover:shadow-sm transition-all" data-category="Climate Foundation" data-search="Global Clean Water Initiative Global Water Alliance Climate Foundation">
+<div class="space-y-3">
+<div class="flex items-start justify-between gap-3">
+<h2 class="font-title-lg text-title-lg text-on-surface leading-snug">Global Clean Water Initiative</h2>
+<span class="shrink-0 px-2.5 py-0.5 rounded-full font-label-sm text-label-sm bg-secondary-container text-on-secondary-container">96% Match</span>
+</div>
+<p class="font-body-md text-body-md text-on-surface-variant">Global Water Alliance</p>
+<div class="flex flex-wrap gap-1.5 pt-1">
+<span class="px-2.5 py-0.5 rounded-lg bg-surface-container text-on-surface-variant font-label-sm text-label-sm">Climate</span>
+<span class="px-2.5 py-0.5 rounded-lg bg-surface-container text-on-surface-variant font-label-sm text-label-sm">Foundation</span>
+</div>
+</div>
+<div class="space-y-4 pt-4 border-t border-outline-variant">
+<div class="grid grid-cols-2 gap-4">
+<div>
+<p class="font-label-sm text-label-sm text-on-surface-variant uppercase">Deadline</p>
+<p class="font-body-md text-body-md text-on-surface font-medium mt-0.5">Oct 15, 2025</p>
+<p class="font-body-sm text-body-sm text-on-surface-variant">24 days left</p>
+</div>
+<div>
+<p class="font-label-sm text-label-sm text-on-surface-variant uppercase">Funding Amount</p>
+<p class="font-headline-sm text-headline-sm text-on-surface mt-0.5">$150,000</p>
+</div>
+</div>
+<button class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-primary-container text-on-primary font-label-lg text-label-lg hover:bg-primary transition-all duration-150 active:scale-[0.98]" onclick="handleApply('Global Clean Water Initiative')" type="button">
+<span class="material-symbols-outlined text-[18px]">auto_awesome</span>
+<span>Apply / Generate</span>
+</button>
+</div>
+</article>
+<!-- Grant 2 -->
+<article class="grant-row bg-surface-container-lowest border border-outline-variant rounded-xl p-6 flex flex-col justify-between gap-5 hover:border-primary/40 hover:shadow-sm transition-all" data-category="Government Climate" data-search="USAID Community Resilience Fund U.S. Agency for International Development Government Climate">
+<div class="space-y-3">
+<div class="flex items-start justify-between gap-3">
+<h2 class="font-title-lg text-title-lg text-on-surface leading-snug">USAID Community Resilience Fund</h2>
+<span class="shrink-0 px-2.5 py-0.5 rounded-full font-label-sm text-label-sm bg-secondary-container text-on-secondary-container">94% Match</span>
+</div>
+<p class="font-body-md text-body-md text-on-surface-variant">U.S. Agency for International Development</p>
+<div class="flex flex-wrap gap-1.5 pt-1">
+<span class="px-2.5 py-0.5 rounded-lg bg-surface-container text-on-surface-variant font-label-sm text-label-sm">Government</span>
+<span class="px-2.5 py-0.5 rounded-lg bg-surface-container text-on-surface-variant font-label-sm text-label-sm">Climate</span>
+</div>
+</div>
+<div class="space-y-4 pt-4 border-t border-outline-variant">
+<div class="grid grid-cols-2 gap-4">
+<div>
+<p class="font-label-sm text-label-sm text-on-surface-variant uppercase">Deadline</p>
+<p class="font-body-md text-body-md text-on-surface font-medium mt-0.5">Nov 01, 2025</p>
+<p class="font-body-sm text-body-sm text-on-surface-variant">41 days left</p>
+</div>
+<div>
+<p class="font-label-sm text-label-sm text-on-surface-variant uppercase">Funding Amount</p>
+<p class="font-headline-sm text-headline-sm text-on-surface mt-0.5">$250,000</p>
+</div>
+</div>
+<button class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-primary-container text-on-primary font-label-lg text-label-lg hover:bg-primary transition-all duration-150 active:scale-[0.98]" onclick="handleApply('USAID Community Resilience Fund')" type="button">
+<span class="material-symbols-outlined text-[18px]">auto_awesome</span>
+<span>Apply / Generate</span>
+</button>
+</div>
+</article>
+<!-- Grant 3 -->
+<article class="grant-row bg-surface-container-lowest border border-outline-variant rounded-xl p-6 flex flex-col justify-between gap-5 hover:border-primary/40 hover:shadow-sm transition-all" data-category="Foundation Education" data-search="Ford Foundation Civic Tech Grant Ford Foundation Education">
+<div class="space-y-3">
+<div class="flex items-start justify-between gap-3">
+<h2 class="font-title-lg text-title-lg text-on-surface leading-snug">Ford Foundation Civic Tech Grant</h2>
+<span class="shrink-0 px-2.5 py-0.5 rounded-full font-label-sm text-label-sm bg-primary-fixed text-on-primary-fixed-variant">91% Match</span>
+</div>
+<p class="font-body-md text-body-md text-on-surface-variant">Ford Foundation</p>
+<div class="flex flex-wrap gap-1.5 pt-1">
+<span class="px-2.5 py-0.5 rounded-lg bg-surface-container text-on-surface-variant font-label-sm text-label-sm">Foundation</span>
+<span class="px-2.5 py-0.5 rounded-lg bg-surface-container text-on-surface-variant font-label-sm text-label-sm">Education</span>
+</div>
+</div>
+<div class="space-y-4 pt-4 border-t border-outline-variant">
+<div class="grid grid-cols-2 gap-4">
+<div>
+<p class="font-label-sm text-label-sm text-on-surface-variant uppercase">Deadline</p>
+<p class="font-body-md text-body-md text-on-surface font-medium mt-0.5">Nov 18, 2025</p>
+<p class="font-body-sm text-body-sm text-on-surface-variant">58 days left</p>
+</div>
+<div>
+<p class="font-label-sm text-label-sm text-on-surface-variant uppercase">Funding Amount</p>
+<p class="font-headline-sm text-headline-sm text-on-surface mt-0.5">$175,000</p>
+</div>
+</div>
+<button class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-primary-container text-on-primary font-label-lg text-label-lg hover:bg-primary transition-all duration-150 active:scale-[0.98]" onclick="handleApply('Ford Foundation Civic Tech Grant')" type="button">
+<span class="material-symbols-outlined text-[18px]">auto_awesome</span>
+<span>Apply / Generate</span>
+</button>
+</div>
+</article>
+<!-- Grant 4 -->
+<article class="grant-row bg-surface-container-lowest border border-outline-variant rounded-xl p-6 flex flex-col justify-between gap-5 hover:border-primary/40 hover:shadow-sm transition-all" data-category="Foundation Education" data-search="Spencer Foundation Education Equity Grant Spencer Foundation Education">
+<div class="space-y-3">
+<div class="flex items-start justify-between gap-3">
+<h2 class="font-title-lg text-title-lg text-on-surface leading-snug">Spencer Foundation Education Equity Grant</h2>
+<span class="shrink-0 px-2.5 py-0.5 rounded-full font-label-sm text-label-sm bg-primary-fixed text-on-primary-fixed-variant">89% Match</span>
+</div>
+<p class="font-body-md text-body-md text-on-surface-variant">Spencer Foundation</p>
+<div class="flex flex-wrap gap-1.5 pt-1">
+<span class="px-2.5 py-0.5 rounded-lg bg-surface-container text-on-surface-variant font-label-sm text-label-sm">Foundation</span>
+<span class="px-2.5 py-0.5 rounded-lg bg-surface-container text-on-surface-variant font-label-sm text-label-sm">Education</span>
+</div>
+</div>
+<div class="space-y-4 pt-4 border-t border-outline-variant">
+<div class="grid grid-cols-2 gap-4">
+<div>
+<p class="font-label-sm text-label-sm text-on-surface-variant uppercase">Deadline</p>
+<p class="font-body-md text-body-md text-on-surface font-medium mt-0.5">Dec 05, 2025</p>
+<p class="font-body-sm text-body-sm text-on-surface-variant">75 days left</p>
+</div>
+<div>
+<p class="font-label-sm text-label-sm text-on-surface-variant uppercase">Funding Amount</p>
+<p class="font-headline-sm text-headline-sm text-on-surface mt-0.5">$100,000</p>
+</div>
+</div>
+<button class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-primary-container text-on-primary font-label-lg text-label-lg hover:bg-primary transition-all duration-150 active:scale-[0.98]" onclick="handleApply('Spencer Foundation Education Equity Grant')" type="button">
+<span class="material-symbols-outlined text-[18px]">auto_awesome</span>
+<span>Apply / Generate</span>
+</button>
+</div>
+</article>
+<!-- Grant 5 -->
+<article class="grant-row bg-surface-container-lowest border border-outline-variant rounded-xl p-6 flex flex-col justify-between gap-5 hover:border-primary/40 hover:shadow-sm transition-all" data-category="Government Climate" data-search="EPA Environmental Justice Collaborative Grant U.S. Environmental Protection Agency Government Climate">
+<div class="space-y-3">
+<div class="flex items-start justify-between gap-3">
+<h2 class="font-title-lg text-title-lg text-on-surface leading-snug">EPA Environmental Justice Collaborative Grant</h2>
+<span class="shrink-0 px-2.5 py-0.5 rounded-full font-label-sm text-label-sm bg-secondary-container text-on-secondary-container">93% Match</span>
+</div>
+<p class="font-body-md text-body-md text-on-surface-variant">U.S. Environmental Protection Agency</p>
+<div class="flex flex-wrap gap-1.5 pt-1">
+<span class="px-2.5 py-0.5 rounded-lg bg-surface-container text-on-surface-variant font-label-sm text-label-sm">Government</span>
+<span class="px-2.5 py-0.5 rounded-lg bg-surface-container text-on-surface-variant font-label-sm text-label-sm">Climate</span>
+</div>
+</div>
+<div class="space-y-4 pt-4 border-t border-outline-variant">
+<div class="grid grid-cols-2 gap-4">
+<div>
+<p class="font-label-sm text-label-sm text-on-surface-variant uppercase">Deadline</p>
+<p class="font-body-md text-body-md text-on-surface font-medium mt-0.5">Dec 12, 2025</p>
+<p class="font-body-sm text-body-sm text-on-surface-variant">82 days left</p>
+</div>
+<div>
+<p class="font-label-sm text-label-sm text-on-surface-variant uppercase">Funding Amount</p>
+<p class="font-headline-sm text-headline-sm text-on-surface mt-0.5">$300,000</p>
+</div>
+</div>
+<button class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-primary-container text-on-primary font-label-lg text-label-lg hover:bg-primary transition-all duration-150 active:scale-[0.98]" onclick="handleApply('EPA Environmental Justice Collaborative Grant')" type="button">
+<span class="material-symbols-outlined text-[18px]">auto_awesome</span>
+<span>Apply / Generate</span>
+</button>
+</div>
+</article>
+<!-- Grant 6 -->
+<article class="grant-row bg-surface-container-lowest border border-outline-variant rounded-xl p-6 flex flex-col justify-between gap-5 hover:border-primary/40 hover:shadow-sm transition-all" data-category="Government Education" data-search="NSF STEM Workforce Pathways Grant National Science Foundation Government Education">
+<div class="space-y-3">
+<div class="flex items-start justify-between gap-3">
+<h2 class="font-title-lg text-title-lg text-on-surface leading-snug">NSF STEM Workforce Pathways Grant</h2>
+<span class="shrink-0 px-2.5 py-0.5 rounded-full font-label-sm text-label-sm bg-primary-fixed text-on-primary-fixed-variant">87% Match</span>
+</div>
+<p class="font-body-md text-body-md text-on-surface-variant">National Science Foundation</p>
+<div class="flex flex-wrap gap-1.5 pt-1">
+<span class="px-2.5 py-0.5 rounded-lg bg-surface-container text-on-surface-variant font-label-sm text-label-sm">Government</span>
+<span class="px-2.5 py-0.5 rounded-lg bg-surface-container text-on-surface-variant font-label-sm text-label-sm">Education</span>
+</div>
+</div>
+<div class="space-y-4 pt-4 border-t border-outline-variant">
+<div class="grid grid-cols-2 gap-4">
+<div>
+<p class="font-label-sm text-label-sm text-on-surface-variant uppercase">Deadline</p>
+<p class="font-body-md text-body-md text-on-surface font-medium mt-0.5">Jan 10, 2026</p>
+<p class="font-body-sm text-body-sm text-on-surface-variant">111 days left</p>
+</div>
+<div>
+<p class="font-label-sm text-label-sm text-on-surface-variant uppercase">Funding Amount</p>
+<p class="font-headline-sm text-headline-sm text-on-surface mt-0.5">$250,000</p>
+</div>
+</div>
+<button class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-primary-container text-on-primary font-label-lg text-label-lg hover:bg-primary transition-all duration-150 active:scale-[0.98]" onclick="handleApply('NSF STEM Workforce Pathways Grant')" type="button">
+<span class="material-symbols-outlined text-[18px]">auto_awesome</span>
+<span>Apply / Generate</span>
+</button>
+</div>
+</article>
+</section>
+<!-- Empty State -->
+<div class="hidden bg-surface-container-lowest border border-outline-variant rounded-xl px-6 py-12 text-center" id="empty-state">
+<span class="material-symbols-outlined text-on-surface-variant text-[36px] mb-2">search_off</span>
+<p class="font-title-md text-title-md text-on-surface">No matching grants found</p>
+<p class="font-body-md text-body-md text-on-surface-variant mt-1">Try adjusting your search query or selecting a different category filter.</p>
+</div>
+</div>
+</main>
+</div>
+<!-- Toast Notification for Apply / Generate -->
+<div class="fixed bottom-6 right-6 z-50 hidden items-center gap-3 px-4 py-3 rounded-xl bg-inverse-surface text-inverse-on-surface shadow-lg border border-outline" id="toast">
+<span class="material-symbols-outlined text-secondary-fixed text-[20px]">auto_awesome</span>
+<p class="font-body-md text-body-md" id="toast-message"></p>
+</div>
+<script>
+    // Mobile Drawer Toggle
+    const mobileMenuBtn = document.getElementById('mobile-menu-btn');
+    const closeDrawerBtn = document.getElementById('close-drawer-btn');
+    const navDrawer = document.getElementById('nav-drawer');
+    const drawerBackdrop = document.getElementById('drawer-backdrop');
+
+    function openDrawer() {
+      navDrawer.classList.remove('-translate-x-full');
+      drawerBackdrop.classList.remove('hidden');
+    }
+
+    function closeDrawer() {
+      navDrawer.classList.add('-translate-x-full');
+      drawerBackdrop.classList.add('hidden');
+    }
+
+    mobileMenuBtn?.addEventListener('click', openDrawer);
+    closeDrawerBtn?.addEventListener('click', closeDrawer);
+    drawerBackdrop?.addEventListener('click', closeDrawer);
+
+    // Search & Filter Logic
+    const searchInput = document.getElementById('grant-search');
+    const filterChips = document.querySelectorAll('.filter-chip');
+    const grantRows = document.querySelectorAll('.grant-row');
+    const emptyState = document.getElementById('empty-state');
+    const grantCount = document.getElementById('grant-count');
+
+    let activeFilter = 'All';
+
+    function filterGrants() {
+      const query = searchInput.value.trim().toLowerCase();
+      let visibleCount = 0;
+
+      grantRows.forEach(row => {
+        const categories = row.dataset.category || '';
+        const searchText = (row.dataset.search || '').toLowerCase();
+        const matchesFilter = activeFilter === 'All' || categories.includes(activeFilter);
+        const matchesSearch = !query || searchText.includes(query);
+
+        if (matchesFilter && matchesSearch) {
+          row.classList.remove('hidden');
+          visibleCount++;
+        } else {
+          row.classList.add('hidden');
+        }
+      });
+
+      grantCount.textContent = `${visibleCount} ${visibleCount === 1 ? 'Opportunity' : 'Opportunities'}`;
+      emptyState.classList.toggle('hidden', visibleCount > 0);
+    }
+
+    filterChips.forEach(chip => {
+      chip.addEventListener('click', () => {
+        activeFilter = chip.dataset.filter;
+        filterChips.forEach(c => {
+          c.classList.remove('bg-primary-container', 'text-on-primary');
+          c.classList.add('bg-surface-container-low', 'text-on-surface-variant', 'border', 'border-outline-variant');
+        });
+        chip.classList.remove('bg-surface-container-low', 'text-on-surface-variant', 'border', 'border-outline-variant');
+        chip.classList.add('bg-primary-container', 'text-on-primary');
+        filterGrants();
+      });
+    });
+
+    searchInput.addEventListener('input', filterGrants);
+
+    // Apply / Generate Toast Feedback
+    let toastTimeout;
+    function handleApply(grantName) {
+      const toast = document.getElementById('toast');
+      const toastMessage = document.getElementById('toast-message');
+      toastMessage.textContent = `Initializing AI proposal draft for "${grantName}"...`;
+      toast.classList.remove('hidden');
+      toast.classList.add('flex');
+
+      clearTimeout(toastTimeout);
+      toastTimeout = setTimeout(() => {
+        toast.classList.add('hidden');
+        toast.classList.remove('flex');
+      }, 3500);
+    }
+  </script>
+</body></html>
