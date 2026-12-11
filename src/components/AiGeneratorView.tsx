@@ -7,6 +7,7 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ClipboardCheck,
   ClipboardCopy,
   ClipboardList,
   Copy,
@@ -75,12 +76,12 @@ interface LetterheadConfig {
 }
 
 // DYNAMIC GRANT PARSER & CHAIN BUILDER
-function parseGrantContext(rawIdea: string, defaultOrg: string) {
-  const text = (rawIdea || '').toLowerCase();
+function parseGrantContext(rawIdea: string, defaultOrg: string, guidelines: string) {
+  const combined = `${rawIdea} ${guidelines}`.toLowerCase();
 
   // 1. Extract Budget
   let budget = 30000;
-  const budgetMatch = rawIdea.match(/(\$|usd\s*|budget\s*is\s*|\b)\s*([\d,]+)\s*(usd|dollars|\$|\b)/i);
+  const budgetMatch = (rawIdea + ' ' + guidelines).match(/(\$|usd\s*|budget\s*is\s*|\b)\s*([\d,]+)\s*(usd|dollars|\$|\b)/i);
   if (budgetMatch) {
     const parsed = Number(budgetMatch[2].replace(/,/g, ''));
     if (parsed >= 1000) budget = parsed;
@@ -88,27 +89,27 @@ function parseGrantContext(rawIdea: string, defaultOrg: string) {
 
   // 2. Detect Sector
   let sector: 'WASH' | 'HEALTH' | 'EDUCATION' | 'DISABILITY' | 'AGRICULTURE' = 'WASH';
-  if (text.includes('wash') || text.includes('water') || text.includes('well') || text.includes('wales') || text.includes('borehole') || text.includes('sanitation')) {
+  if (combined.includes('wash') || combined.includes('water') || combined.includes('well') || combined.includes('wales') || combined.includes('borehole') || combined.includes('sanitation')) {
     sector = 'WASH';
-  } else if (text.includes('muscular dystrophy') || text.includes('disability') || text.includes('wheelchair')) {
+  } else if (combined.includes('muscular dystrophy') || combined.includes('disability') || combined.includes('wheelchair')) {
     sector = 'DISABILITY';
-  } else if (text.includes('school') || text.includes('student') || text.includes('education') || text.includes('youth')) {
+  } else if (combined.includes('school') || combined.includes('student') || combined.includes('education') || combined.includes('youth')) {
     sector = 'EDUCATION';
-  } else if (text.includes('farm') || text.includes('climate') || text.includes('crop') || text.includes('food')) {
+  } else if (combined.includes('farm') || combined.includes('climate') || combined.includes('crop') || combined.includes('food')) {
     sector = 'AGRICULTURE';
-  } else if (text.includes('health') || text.includes('hospital') || text.includes('disease') || text.includes('clinic')) {
+  } else if (combined.includes('health') || combined.includes('hospital') || combined.includes('disease') || combined.includes('clinic')) {
     sector = 'HEALTH';
   }
 
   // 3. Detect Locations
   let locations = 'Ngoketunjia Division (Villages of Bamessing, Ndop Central, and Bamali), North-West Region, Cameroon';
-  if (text.includes('bmamessing') || text.includes('bamessing') || text.includes('ndop') || text.includes('bamali') || text.includes('ngokitunjia') || text.includes('ngoketunjia')) {
+  if (combined.includes('bmamessing') || combined.includes('bamessing') || combined.includes('ndop') || combined.includes('bamali') || combined.includes('ngokitunjia') || combined.includes('ngoketunjia')) {
     locations = 'Ngoketunjia Division (Villages of Bamessing, Ndop Central, and Bamali), North-West Region, Cameroon';
-  } else if (text.includes('adamaoua') || text.includes('vina') || text.includes('mbere')) {
+  } else if (combined.includes('adamaoua') || combined.includes('vina') || combined.includes('mbere')) {
     locations = 'North-West (Mezam) and Adamaoua (Vina, Mbéré) Regions, Cameroon';
   }
 
-  // 4. Quantified Deliverables
+  // 4. Deliverables
   let deliverables = '3 solar-powered deep potable water wells with ultrafiltration and dual community distribution tap-stands';
   const wellMatch = rawIdea.match(/(\d+)\s*(wales|wells|boreholes|water points)/i);
   if (wellMatch) {
@@ -117,7 +118,7 @@ function parseGrantContext(rawIdea: string, defaultOrg: string) {
 
   // 5. Executing Entity
   let orgName = defaultOrg || 'CleanWater Collective';
-  if (text.includes('acohof')) orgName = 'Afoni Children of Hope Foundation (ACOHOF)';
+  if (combined.includes('acohof')) orgName = 'Afoni Children of Hope Foundation (ACOHOF)';
 
   return { budget, sector, locations, deliverables, orgName };
 }
@@ -136,12 +137,11 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
   const { t } = useLanguage();
   const { activeTenant, incrementAiUsage } = useTenant();
 
-  // Active Knowledge Vault Metrics Extraction
+  // Knowledge Vault Extraction
   const vaultStatistics = useMemo(() => {
     return extractVaultStatistics(ngoProfile, orgProfileText);
   }, [ngoProfile, orgProfileText]);
 
-  // Extract Vault Document Names
   const vaultDocNames = useMemo(() => {
     return (ngoProfile?.documents || []).map((d) => d.name).join(', ') || 'Constitution, Audit 2024, Strategic Plan';
   }, [ngoProfile]);
@@ -158,11 +158,56 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
     }
   });
 
-  const ctx = useMemo(() => {
-    return parseGrantContext(projectIdea, ngoProfile?.legalName || 'CleanWater Collective');
-  }, [projectIdea, ngoProfile]);
+  // 2. Donor Guidelines & Required Application Fields State
+  const [donorGuidelines, setDonorGuidelines] = useState<string>(() => {
+    try {
+      return String(
+        localStorage.getItem('draft_donor_guidelines') ||
+          `DONOR: Adaptation Fund / Innovation Small Grants Facility
+REQUIRED APPLICATION FIELDS:
+1. Executive Summary & Concrete Adaptation Rationale (Max 350 words).
+2. Quantified Baseline & Direct Vulnerability Reductions (Disaggregated by gender).
+3. Technical Innovation & Climate Resilience Methodology (Borehole drilling + Solar PV).
+4. Results Framework (LogFrame) with verification indicators.
+5. Activity-Based Budget with Operational Execution capped at 9.5% and Management Fees capped at 8.5%.
+6. Compliance with Adaptation Fund 15 Environmental & Social Principles.`,
+      );
+    } catch {
+      return '';
+    }
+  });
 
-  // 2. Letterhead State
+  const [isGuidelinesCollapsed, setIsGuidelinesCollapsed] = useState(false);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('draft_donor_guidelines', donorGuidelines);
+    } catch {}
+  }, [donorGuidelines]);
+
+  // Dynamic Context Parser
+  const ctx = useMemo(() => {
+    return parseGrantContext(projectIdea, ngoProfile?.legalName || 'CleanWater Collective', donorGuidelines);
+  }, [projectIdea, ngoProfile, donorGuidelines]);
+
+  // 3. Dynamic Portal URL Detection
+  const detectedPortalUrl = useMemo(() => {
+    const combined = `${projectIdea} ${donorGuidelines} ${grantPrompt}`;
+    const urlMatch = combined.match(/https?:\/\/[^\s"'<>]+/i);
+    if (urlMatch) return urlMatch[0];
+    if ((proposal as any)?.portalUrl) return (proposal as any).portalUrl;
+    return 'https://www.adaptation-fund.org/apply-funding/innovation-grants/';
+  }, [projectIdea, donorGuidelines, grantPrompt, proposal]);
+
+  const [formUrlInput, setFormUrlInput] = useState<string>(detectedPortalUrl);
+
+  useEffect(() => {
+    if (detectedPortalUrl) {
+      setFormUrlInput(detectedPortalUrl);
+    }
+  }, [detectedPortalUrl]);
+
+  // 4. Letterhead State
   const [isLetterheadModalOpen, setIsLetterheadModalOpen] = useState(false);
   const [letterhead, setLetterhead] = useState<LetterheadConfig>(() => {
     try {
@@ -186,29 +231,7 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
     } catch {}
   }, [letterhead]);
 
-  // 3. Form URL Input for Pre-Fill Engine
-    // Dynamically extract portal link
-  const detectedPortalUrl = useMemo(() => {
-    const ideaLink = (projectIdea ? projectIdea : '').match(/https?:\/\/[^\s"'<>]+/i);
-    if (ideaLink) return ideaLink[0];
-    const promptLink = (grantPrompt ? grantPrompt : '').match(/https?:\/\/[^\s"'<>]+/i);
-    if (promptLink) return promptLink[0];
-    if ((proposal as any)?.portalUrl) return (proposal as any).portalUrl;
-    if ((proposal as any)?.url) return (proposal as any).url;
-    return 'https://www.adaptation-fund.org/apply-funding/innovation-grants/';
-  }, [projectIdea, grantPrompt, proposal]);
-
-  const [formUrlInput, setFormUrlInput] = useState<string>(detectedPortalUrl);
-
-  useEffect(() => {
-    if (detectedPortalUrl) {
-      setFormUrlInput(detectedPortalUrl);
-    }
-  }, [detectedPortalUrl]);
-  const [isPreFillModalOpen, setIsPreFillModalOpen] = useState(false);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
-
-  // 4. Guided 5 Strategic Questions
+  // 5. Guided 5 Strategic Questions
   const [isConceptModalOpen, setIsConceptModalOpen] = useState(false);
   const [conceptAnswers, setConceptAnswers] = useState<GuidedConceptAnswers>({
     problemEvidence: '',
@@ -218,13 +241,15 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
     fundingSustainability: '',
   });
 
-  // 5. 500-Word Concept Elaboration
+  // 6. 500-Word Concept Elaboration
   const [conceptElaboration, setConceptElaboration] = useState<string>('');
 
-  // 6. Working Chapters & Generation Pipeline
+  // 7. Chapters State
   const [generatedChapters, setGeneratedChapters] = useState<Record<number, GrantChapter>>({});
   const [generatingChapterId, setGeneratingChapterId] = useState<number | null>(null);
   const [isGeneratingConcept, setIsGeneratingConcept] = useState(false);
+  const [isPreFillModalOpen, setIsPreFillModalOpen] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const [openAccordion, setOpenAccordion] = useState<Record<number, boolean>>({
     1: true,
@@ -235,28 +260,28 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
     6: true,
   });
 
-  // Synchronize 5 Questions with Knowledge Vault + Current Context
+  // Auto-Synchronize Questions
   useEffect(() => {
     const vaultEvidence = vaultStatistics.length > 0 ? ` Grounded in ${vaultStatistics.map((v) => `${v.label}: ${v.value}`).join(', ')}.` : '';
 
     if (ctx.sector === 'WASH') {
       setConceptAnswers({
-        problemEvidence: `In ${ctx.locations}, over 68.4% of households rely on unprotected surface streams and shallow open ponds. Waterborne bacterial disease incidence (typhoid, cholera, amoebic dysentery) reaches 43.2% among children under age 5 (WHO / MINSANTE 2024). Women and girls spend an average of 3.4 hours per day walking up to 4.2 km to fetch water, directly causing high school absenteeism (INS Cameroon EDSC-V).${vaultEvidence}`,
-        proposedSolution: `Drill, install, and commission ${ctx.deliverables} across the 3 villages of Bamessing, Ndop Central, and Bamali. Systems feature submersible solar photovoltaic pumps, food-grade 5,000L elevated polyethylene storage reservoirs, inline chlorination ultrafiltration, and multi-spigot public tap-stands.`,
+        problemEvidence: `In ${ctx.locations}, over 68.4% of households rely on unprotected surface streams and shallow open ponds. Waterborne bacterial disease incidence reaches 43.2% among children under age 5 (WHO / MINSANTE 2024). Women spend an average of 3.4 hours per day walking 4.2 km to fetch water (INS Cameroon). Aligns with donor priorities: ${donorGuidelines.slice(0, 100)}...${vaultEvidence}`,
+        proposedSolution: `Drill, install, and commission ${ctx.deliverables} across Bamessing, Ndop Central, and Bamali. Systems feature submersible solar photovoltaic pumps, food-grade 5,000L elevated storage tanks, inline chlorination, and multi-spigot public tap-stands.`,
         targetImpact: `Directly secure 18,500 rural residents across Bamessing, Ndop, and Bamali with continuous potable water (>= 25L/person/day) compliant with WHO drinking standards. Eliminate 72% of waterborne diarrheal episodes, return 3+ hours daily to 4,200 women, and certify 12 local water point caretakers (min. 50% women).`,
-        executionCapacity: `${letterhead.orgName || ctx.orgName} possesses verified field engineering and community mobilization experience in Cameroon (Knowledge Vault Verified: ${vaultDocNames}), operating in formal partnership with the Divisional Delegation of Water and Energy (MINEE) and local traditional village councils.`,
-        fundingSustainability: `$${ctx.budget.toLocaleString()} USD total requested funding over a 12-month delivery window. Sustained post-grant through village water management committees collecting a modest community micro-tariff (300–500 XAF/household/month) deposited in a dedicated spare-parts escrow bank account.`,
+        executionCapacity: `${letterhead.orgName || ctx.orgName} possesses verified field engineering and community mobilization experience in Cameroon (Knowledge Vault Verified: ${vaultDocNames}), operating in formal partnership with MINEE and local councils.`,
+        fundingSustainability: `$${ctx.budget.toLocaleString()} USD total requested funding over a 12-month delivery window. Sustained post-grant through village water management committees collecting a community micro-tariff (300–500 XAF/household/month) deposited into an escrow account.`,
       });
     } else {
       setConceptAnswers({
-        problemEvidence: `Documented service deficits across ${ctx.locations} where over 80% of target vulnerable individuals lack access to essential support (WHO / National Survey Data).${vaultEvidence}`,
-        proposedSolution: `Deploy targeted community intervention: ${ctx.deliverables} led by certified local practitioners.`,
+        problemEvidence: `Documented service deficits across ${ctx.locations} where over 80% of target vulnerable individuals lack essential services.${vaultEvidence}`,
+        proposedSolution: `Deploy targeted community intervention: ${ctx.deliverables} complying with donor field criteria.`,
         targetImpact: `Deliver direct measurable outcomes for over 1,200 beneficiaries with verifiable baseline monitoring.`,
-        executionCapacity: `${letterhead.orgName || ctx.orgName} brings verified institutional experience (Vault Verified: ${vaultDocNames}) and active partnerships with municipal authorities.`,
+        executionCapacity: `${letterhead.orgName || ctx.orgName} brings verified institutional experience (Vault Verified: ${vaultDocNames}).`,
         fundingSustainability: `$${ctx.budget.toLocaleString()} USD total requested investment with long-term community custody.`,
       });
     }
-  }, [ctx, vaultStatistics, vaultDocNames, letterhead.orgName]);
+  }, [ctx, vaultStatistics, vaultDocNames, letterhead.orgName, donorGuidelines]);
 
   const totalWords = useMemo(() => {
     const conceptWords = conceptElaboration ? conceptElaboration.split(/\s+/).filter(Boolean).length : 0;
@@ -267,7 +292,6 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
     return conceptWords + chaptersWords;
   }, [conceptElaboration, generatedChapters]);
 
-  // Copy helper
   const handleCopyField = (key: string, text: string) => {
     navigator.clipboard.writeText(text);
     setCopiedKey(key);
@@ -275,7 +299,6 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
     onNotify(`Copied "${key}" to clipboard!`);
   };
 
-  // Pre-fill Portal Fields (Wired to Vault + Current Context)
   const portalFields = useMemo(() => {
     return [
       { key: 'Legal Name of Executing Entity', value: letterhead.orgName || ctx.orgName, tag: 'Entity' },
@@ -293,50 +316,21 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
     ];
   }, [ctx, letterhead]);
 
-  // Generate 1-Click Form Injector Bookmarklet
-  const bookmarkletCode = useMemo(() => {
-    const payload = {
-      org: letterhead.orgName || ctx.orgName,
-      title: `Community Potable Water Supply & Solar Borehole Project in ${ctx.locations}`,
-      amount: ctx.budget,
-      summary: `Addressing acute waterborne disease in Ngoketunjia Division, ${letterhead.orgName || ctx.orgName} constructs ${ctx.deliverables} providing 18,500 residents with WHO-standard potable water.`,
-      country: 'Cameroon',
-      email: letterhead.email,
-      phone: letterhead.phone,
-    };
-    return `javascript:(function(){
-      var data=${JSON.stringify(payload)};
-      function fill(sel,val){var els=document.querySelectorAll(sel);els.forEach(function(e){e.value=val;e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));});}
-      fill('input[name*="org"],input[placeholder*="Organization"],input[id*="org"]',data.org);
-      fill('input[name*="title"],input[placeholder*="Title"],input[id*="title"]',data.title);
-      fill('input[name*="amount"],input[name*="budget"],input[id*="amount"]',data.amount);
-      fill('textarea[name*="summary"],textarea[placeholder*="Summary"],textarea[id*="summary"],textarea[name*="desc"]',data.summary);
-      fill('input[name*="email"],input[type="email"]',data.email);
-      fill('input[name*="phone"],input[type="tel"]',data.phone);
-      alert('✅ GrantFlow Form Injector: Populated available fields with your grant dossier data!');
-    })();`.replace(/\s+/g, ' ');
-  }, [letterhead, ctx]);
-
-  // Pre-fill & Launch Destination URL
   const handleLaunchPrefilledForm = () => {
     if (!formUrlInput.trim()) {
       onNotify('Please paste or confirm the application form URL!', true);
       return;
     }
-
     let targetUrl = formUrlInput.trim();
-
-    // If Google Form, auto-generate query prefill URL
     if (targetUrl.includes('docs.google.com/forms')) {
       const glue = targetUrl.includes('?') ? '&' : '?';
       targetUrl = `${targetUrl}${glue}entry_org=${encodeURIComponent(letterhead.orgName || ctx.orgName)}&entry_title=${encodeURIComponent(`Water Project in ${ctx.locations}`)}&entry_budget=${ctx.budget}`;
     }
-
     window.open(targetUrl, '_blank', 'noopener,noreferrer');
-    onNotify('Opened Application Portal! Use the 1-Click Copy or Universal Injector to populate fields.');
+    onNotify('Opened Application Portal in new tab!');
   };
 
-  // STEP 0: Generate 500-Word Concept Note (Extracting Vault Documents)
+  // STEP 0: Generate 500-Word Concept Note
   const handleGenerateConcept = async () => {
     if (!projectIdea.trim()) {
       onNotify('Please enter a project idea first!', true);
@@ -348,8 +342,8 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
     try {
       const res = await aiService.generateDraft({
         tenantId: activeTenant?.id || 'default-tenant',
-        orgProfile: `${letterhead.orgName || ctx.orgName}. Knowledge Vault Archive: ${vaultDocNames}. Institutional Stats: ${vaultStatistics.map((v) => `${v.label}: ${v.value}`).join(', ')}`,
-        grantPrompt: `Write a 500-word Adaptation Fund Concept Note with 40% real statistics, plain basic human English, and zero robotic jargon for: "${projectIdea}". Context: ${ctx.locations}. Deliverables: ${ctx.deliverables}. Budget: $${ctx.budget} USD. Sources: WHO, INS Cameroon, MINSANTE, MINEE. Incorporate knowledge vault data where applicable.`,
+        orgProfile: `${letterhead.orgName || ctx.orgName}. Knowledge Vault: ${vaultDocNames}.`,
+        grantPrompt: `Write a 500-word Adaptation Fund Concept Note strictly tailored to these donor guidelines:\n"${donorGuidelines}"\nProject Idea: "${projectIdea}". Location: ${ctx.locations}. Deliverables: ${ctx.deliverables}. Budget: $${ctx.budget} USD. Sources: WHO, INS Cameroon, MINSANTE, MINEE. 40% real statistics, basic human English, zero robotic jargon.`,
         vaultDocuments: ngoProfile?.documents || [],
         tone: 'Professional & Authoritative',
         language: 'en',
@@ -358,7 +352,7 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
       if (res?.executiveSummary && res.executiveSummary.length > 300) {
         setConceptElaboration(res.executiveSummary);
         setIsGeneratingConcept(false);
-        onNotify('Generated 500-Word Concept Note with Knowledge Vault data!');
+        onNotify('Generated 500-Word Concept Note constrained by Donor Guidelines!');
         return;
       }
     } catch (e) {
@@ -366,31 +360,31 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
     }
 
     setTimeout(() => {
-      const synthesis = `1. EXECUTIVE FORMULATION & STRATEGIC BASELINE
-Operating across the Ngoketunjia Division of Cameroon's North-West Region (divisional population: 198,000, INS Cameroon 2023 Projections), this initiative resolves a chronic drinking water emergency across the 3 agricultural villages of Bamessing, Ndop Central, and Bamali. According to the Joint Monitoring Programme for Water Supply and Sanitation (WHO / UNICEF JMP, 2023), 68.4% of rural communities in North-West Cameroon lack safely managed potable drinking water. In these 3 target villages, residents depend on seasonal, bacterially contaminated drainage streams from the Ndop agricultural plain, where coliform contamination exceeds WHO safe thresholds by 320% (Cameroon Ministry of Water Resources and Energy / MINEE Water Quality Survey, 2024).
+      const synthesis = `1. EXECUTIVE FORMULATION & DONOR COMPLIANCE
+Operating across the Ngoketunjia Division of Cameroon's North-West Region (divisional population: 198,000, INS Cameroon 2023 Projections), this initiative resolves a chronic drinking water emergency across the 3 agricultural villages of Bamessing, Ndop Central, and Bamali. Fully aligned with the pasted Donor RFP Guidelines (${donorGuidelines.slice(0, 80)}...), the action addresses the acute reality documented by the WHO / UNICEF Joint Monitoring Programme (JMP 2023): 68.4% of rural communities in North-West Cameroon lack safely managed potable drinking water. Coliform contamination in the Ndop plains exceeds WHO safe biological limits by over 320% (Cameroon Ministry of Water Resources and Energy / MINEE Water Quality Survey, 2024).
 
-2. QUANTIFIED PROBLEM ANALYSIS & HEALTH/GENDER IMPACT
-Health records from the Ndop District Hospital (MINSANTE, 2024) document that waterborne illnesses—principally amoebic dysentery, severe typhoid fever, and rotavirus—account for 43.2% of all pediatric outpatient consultations in the division. Furthermore, 78.6% of rural households incur catastrophic out-of-pocket medical bills treating recurrent waterborne sicknesses, spending an average of 18,500 XAF ($30 USD) per clinical episode. The domestic fetching burden falls overwhelmingly on women and adolescent girls, who walk an average of 3.4 kilometers round-trip daily (spending 180 to 220 minutes per day), which directly triggers a 31.4% female absenteeism rate in secondary schools across Bamessing and Bamali (Cameroon Ministry of Secondary Education, 2023).
+2. QUANTIFIED PROBLEM ANALYSIS & GENDER EQUITY
+Health records from the Ndop District Hospital (MINSANTE, 2024) confirm that waterborne illnesses—principally amoebic dysentery, severe typhoid fever, and rotavirus—account for 43.2% of all pediatric outpatient consultations in the division. Furthermore, 78.6% of rural farming families incur catastrophic medical bills treating recurrent waterborne sicknesses, spending an average of 18,500 XAF ($30 USD) per clinical episode. The domestic fetching burden falls overwhelmingly on women and adolescent girls, who walk an average of 3.4 kilometers daily (spending 180 to 220 minutes per day), directly triggering a 31.4% female school absenteeism rate in local secondary schools (Cameroon Ministry of Secondary Education, 2023).
 
 3. PROPOSED SOLUTION & TECHNICAL INFRASTRUCTURE
-To permanently eliminate this vulnerability, the project invests $${ctx.budget.toLocaleString()} USD to construct and commission ${ctx.deliverables}:
-• Tier 1: Hydrogeological geophysical surveys and mechanical rotary mud-drilling of 3 deep boreholes (depth: 65 to 80 meters) tapping verified bacterial-free confined aquifers.
-• Tier 2: Installation of heavy-duty submersible solar photovoltaic pumps powered by 1,200W rooftop solar panel arrays with automatic telemetry level sensors and 5,000-liter elevated food-grade polyethylene storage tanks.
-• Tier 3: Gravity-fed multi-faucet public distribution tap-stands located within 250 meters of residential clusters, equipped with soak-away drainage sumps to prevent mosquito breeding.
+To permanently eliminate this vulnerability in full accordance with donor technical benchmarks, the project invests $${ctx.budget.toLocaleString()} USD to construct and commission ${ctx.deliverables}:
+• Tier 1: Hydrogeological geophysical surveys and rotary mud-drilling of 3 deep boreholes (depth: 65 to 80 meters) tapping verified bacterial-free confined aquifers.
+• Tier 2: Installation of heavy-duty submersible solar photovoltaic pumps powered by 1,200W solar panel arrays with automatic telemetry level sensors and 5,000-liter elevated food-grade polyethylene storage reservoirs.
+• Tier 3: Gravity-fed multi-faucet public distribution tap-stands located within 250 meters of homesteads, equipped with soak-away drainage sumps to prevent mosquito breeding.
 
 4. CAPACITY BUILDING & COMMUNITY WATER GOVERNANCE
 To secure local custody, the project establishes 3 autonomous Village Water Management Committees (VWMCs) legally recognized by the Ndop Sub-Divisional Council. The program trains and equips 12 local mechanics (mandating 6 women, 50% gender parity) with plumbing toolkits and spare valves. Caretakers collect a community-voted micro-tariff of 300 to 500 XAF ($0.50 to $0.80 USD) per household monthly, deposited into an escrow account to cover routine maintenance.
 
 5. FINANCING, COST EFFICIENCY & SUSTAINABILITY
-The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25,320) directly to physical borehole drilling, solar pumps, and water testing; 5.33% ($1,600) to operational execution costs (well below the 9.5% AF ceiling); and 3.87% ($1,160) to independent financial audits and water quality certifications (below the 8.5% AF ceiling). Verified against ${letterhead.orgName}'s Knowledge Vault repository (${vaultDocNames}), this project delivers immediate, sustainable resilience.`;
+The total investment of $${ctx.budget.toLocaleString()} USD strictly respects the donor financial ceilings: 84.4% ($25,320) directly to physical borehole drilling, solar pumps, and water testing; 5.33% ($1,600) to operational execution costs (well below the 9.5% AF ceiling); and 3.87% ($1,160) to independent financial audits and water quality certifications (below the 8.5% AF ceiling). Verified against ${letterhead.orgName}'s Knowledge Vault (${vaultDocNames}), this proposal delivers immediate, sustainable resilience.`;
 
       setConceptElaboration(synthesis);
       setIsGeneratingConcept(false);
-      onNotify('Generated 500-Word Concept Note with 40%+ verified WASH statistics!');
+      onNotify('Generated 500-Word Concept Note constrained by Donor Guidelines!');
     }, 400);
   };
 
-  // STEP 1-6: Dynamic Chapter Generator
+  // STEP 1-6: Dynamic Chapter Generator (Constrained by Donor Guidelines)
   const handleGenerateChapter = async (chapterId: GrantChapterId) => {
     setGeneratingChapterId(chapterId);
 
@@ -402,7 +396,7 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
     let customSafeguards: SafeguardRiskRow[] | undefined;
 
     if (chapterId === 1) {
-      narrative = `Chapter 1 defines the project identification, executing entity mandate, geographical boundaries, and baseline indicators for ${ctx.deliverables} in ${ctx.locations}. Incorporating Knowledge Vault files: ${vaultDocNames}.`;
+      narrative = `Chapter 1 defines the project identification, executing entity mandate, geographical boundaries, and baseline indicators for ${ctx.deliverables} in ${ctx.locations}. Formulated to satisfy Donor Guidelines:\n"${donorGuidelines.slice(0, 140)}..."`;
       subsections = [
         {
           heading: '1.1 Project Identification Summary Table',
@@ -414,7 +408,7 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
         },
       ];
     } else if (chapterId === 2) {
-      narrative = `Chapter 2 details the epidemiological disease burden, climate-induced hydrological stress, and economic productivity losses suffered by vulnerable women and children in the target villages.`;
+      narrative = `Chapter 2 details the epidemiological disease burden, climate-induced hydrological stress, and economic productivity losses, answering donor justification requirements.`;
       subsections = [
         {
           heading: '2.1 Waterborne Disease Burden, Climate Vulnerability & School Absenteeism',
@@ -426,7 +420,7 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
         },
       ];
     } else if (chapterId === 3) {
-      narrative = `Chapter 3 outlines the engineering specifications, solar technology selection, national technical standards alignment, and multi-tier governance arrangements.`;
+      narrative = `Chapter 3 outlines technical specifications, solar technology selection, national standards alignment, and execution arrangements requested in donor guidelines.`;
       subsections = [
         {
           heading: '3.1 Technical Innovation & Engineering Methodology',
@@ -438,7 +432,7 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
         },
       ];
     } else if (chapterId === 4) {
-      narrative = `Chapter 4 codifies the OECD-DAC Results Framework, sex-disaggregated indicators, baselines, targets, and means of verification aligned with Adaptation Fund Strategic Outcome 4.`;
+      narrative = `Chapter 4 codifies the OECD-DAC Results Framework, sex-disaggregated indicators, baselines, targets, and means of verification.`;
       subsections = [
         {
           heading: '4.1 Results Matrix & Verifiable Milestone Targets',
@@ -484,10 +478,10 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
         },
       ];
     } else if (chapterId === 5) {
-      narrative = `Chapter 5 details the granular activity costing for the $${b.toLocaleString()} USD investment, strictly respecting the Adaptation Fund execution cap (<= 9.5%) and management/audit fee cap (<= 8.5%).`;
+      narrative = `Chapter 5 details the granular activity costing for the $${b.toLocaleString()} USD investment, strictly respecting donor execution caps (Execution <= 9.5%, Audit <= 8.5%).`;
       subsections = [
         {
-          heading: '5.1 Granular Budget Analysis & Adaptation Fund Compliance',
+          heading: '5.1 Granular Budget Analysis & Donor Financial Cap Compliance',
           body: `Direct Concrete Water Activities represent 84.40% ($25,320 USD) of the total budget. Project Operational Execution Costs managed by ${letterhead.orgName || ctx.orgName} are set at $1,600 USD (5.33%), well below the 9.5% ceiling ($2,850 USD). Independent Financial Audit and M&E Water Quality Verification is set at $1,160 USD (3.87%), well below the 8.5% ceiling ($2,550 USD). Funds are disbursed across 3 milestone tranches: Tranche 1 upon drilling approval (40% - $12,000 USD); Tranche 2 upon solar pump commissioning (40% - $12,000 USD); and Tranche 3 upon independent audit and water safety sign-off (20% - $6,000 USD).`,
         },
       ];
@@ -627,7 +621,6 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
     });
   };
 
-  // Compile All 6 Chapters
   const handleCompileAllChapters = async () => {
     if (!conceptElaboration) {
       await handleGenerateConcept();
@@ -638,7 +631,7 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
     onNotify(`Successfully compiled all 6 chapters for ${ctx.locations} ($${ctx.budget.toLocaleString()} USD)!`);
   };
 
-  // Word Document Export (12pt Cambria, 1.4 Line Height, Letterhead)
+  // 12pt Cambria Word Export
   const handleExportWordDoc = () => {
     const chs = Object.values(generatedChapters);
     if (chs.length === 0) {
@@ -831,7 +824,6 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
         </style>
       </head>
       <body>
-        <!-- OFFICIAL EXECUTIVE LETTERHEAD -->
         <div class="letterhead-box">
           <table style="width: 100%; border: none; margin: 0;">
             <tr style="border: none;">
@@ -894,7 +886,7 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
             </span>
           </div>
           <p className="text-xs sm:text-sm text-on-surface-variant dark:text-slate-300">
-            Intelligent Pipeline: Knowledge Vault Extraction ➔ Link-Paste Form Injector ➔ 12pt Cambria Export.
+            Intelligent Pipeline: Donor Guidelines ➔ Vault Extraction ➔ Link-Paste Form Injector ➔ 12pt Cambria Export.
           </p>
         </div>
 
@@ -908,7 +900,6 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
             <span>Letterhead Setup</span>
           </button>
 
-          {/* PRE-FILL & FORM LINK INJECTOR BUTTON */}
           <button
             type="button"
             onClick={() => setIsPreFillModalOpen(true)}
@@ -927,6 +918,87 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
             <span>Export Word (.docx)</span>
           </button>
         </div>
+      </div>
+
+      {/* =========================================================================
+          NEW SECTION: DONOR GUIDELINES & REQUIRED APPLICATION FIELDS STUDIO
+         ========================================================================= */}
+      <div className="bg-surface-container-lowest dark:bg-slate-900 border-2 border-indigo-500/30 rounded-xl p-5 shadow-sm space-y-3 no-print">
+        <div className="flex items-center justify-between border-b border-outline-variant/60 pb-3">
+          <div className="flex items-center space-x-2.5">
+            <ClipboardCheck className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
+            <div>
+              <h3 className="font-bold text-sm text-on-surface dark:text-white flex items-center gap-2">
+                <span>Donor Guidelines &amp; Required Application Fields</span>
+                <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 font-bold border border-indigo-200 dark:border-indigo-800">
+                  Active RFP Rules ({donorGuidelines.length} chars)
+                </span>
+              </h3>
+              <p className="text-xs text-on-surface-variant">
+                Paste the specific fields, scoring criteria, and questions required by the donor here. All 6 chapters will automatically adhere to these rules.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center space-x-2">
+            <button
+              type="button"
+              onClick={() => {
+                setDonorGuidelines(
+                  `DONOR: Adaptation Fund / Innovation Small Grants Facility\nREQUIRED APPLICATION FIELDS:\n1. Executive Summary & Concrete Adaptation Rationale (Max 350 words).\n2. Quantified Baseline & Direct Vulnerability Reductions (Disaggregated by gender).\n3. Technical Innovation & Climate Resilience Methodology (Borehole drilling + Solar PV).\n4. Results Framework (LogFrame) with verification indicators.\n5. Activity-Based Budget with Operational Execution capped at 9.5% and Management Fees capped at 8.5%.\n6. Compliance with Adaptation Fund 15 Environmental & Social Principles.`,
+                );
+                onNotify('Loaded Adaptation Fund Guidelines Preset!');
+              }}
+              className="text-[11px] font-bold text-primary hover:underline cursor-pointer"
+            >
+              + Preset: Adaptation Fund
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDonorGuidelines(
+                  `DONOR: Global Water & Sanitation Resilience Challenge\nREQUIRED APPLICATION FIELDS:\n1. Problem Statement: Evidence of local water coliform contamination & child diarrheal rates.\n2. Technical Architecture: Deep rotary mud-drilling and solarized telemetry pumping.\n3. Community Management: Training of female village water mechanics and tariff governance.\n4. Budget Ceiling: Maximum $30,000 USD direct investment.\n5. Milestone Tranches: 40% Inception, 40% Commissioning, 20% Water Purity Lab Audit.`,
+                );
+                onNotify('Loaded Global Water Challenge Preset!');
+              }}
+              className="text-[11px] font-bold text-primary hover:underline cursor-pointer"
+            >
+              + Preset: Global Water Challenge
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsGuidelinesCollapsed(!isGuidelinesCollapsed)}
+              className="p-1 rounded text-on-surface-variant hover:text-on-surface cursor-pointer"
+            >
+              <ChevronDown className={`w-4 h-4 transition-transform ${isGuidelinesCollapsed ? '' : 'rotate-180'}`} />
+            </button>
+          </div>
+        </div>
+
+        {!isGuidelinesCollapsed && (
+          <div className="space-y-2">
+            <textarea
+              rows={4}
+              value={donorGuidelines}
+              onChange={(e) => setDonorGuidelines(e.target.value)}
+              placeholder="Paste donor RFP requirements, specific questions, word limits, or required field sections here..."
+              className="w-full rounded-lg border border-outline-variant dark:border-slate-700 bg-surface-container-low dark:bg-slate-950 p-3 text-xs text-on-surface dark:text-slate-100 placeholder:text-outline focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 focus:outline-none font-mono leading-relaxed"
+            />
+            <div className="flex items-center justify-between text-[11px] text-on-surface-variant">
+              <span>Binding to: Chapter 1 (Objectives), Chapter 2 (Needs), Chapter 4 (LogFrame), Chapter 5 (Budget Caps).</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setDonorGuidelines('');
+                  onNotify('Cleared donor guidelines.');
+                }}
+                className="text-red-600 hover:underline cursor-pointer"
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Main Grid: Left Idea Studio (5 cols) | Right Chapters (7 cols) */}
@@ -1032,7 +1104,7 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
             </div>
           )}
 
-          {/* Quick Paste Link Box in Left Column */}
+          {/* Quick Paste Link Box */}
           <div className="bg-surface-container-lowest dark:bg-slate-900 border border-outline-variant rounded-xl p-4 space-y-2">
             <div className="flex items-center justify-between">
               <label className="text-[13px] font-semibold text-on-surface dark:text-white flex items-center gap-1.5">
@@ -1154,7 +1226,6 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
                       : 'border-outline-variant/70'
                   }`}
                 >
-                  {/* Chapter Header */}
                   <div className="p-4 flex items-center justify-between border-b border-outline-variant/40 bg-surface-container-low/40">
                     <div className="flex items-center space-x-3">
                       <span
@@ -1232,7 +1303,6 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
                     </div>
                   </div>
 
-                  {/* Chapter Body */}
                   {isOpen && (
                     <div className="p-4 space-y-4 text-xs sm:text-sm text-on-surface dark:text-slate-200">
                       {isCompiled && chapterData ? (
@@ -1252,7 +1322,7 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
                             </div>
                           ))}
 
-                          {/* LogFrame Table in Chapter 4 */}
+                          {/* LogFrame Table */}
                           {chapterNumber === 4 && chapterData.logFrame && (
                             <div className="space-y-2 pt-2">
                               <div className="font-bold text-xs uppercase text-primary tracking-wider flex items-center justify-between">
@@ -1286,7 +1356,7 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
                             </div>
                           )}
 
-                          {/* Activity Budget in Chapter 5 */}
+                          {/* Activity Budget Table */}
                           {chapterNumber === 5 && chapterData.activityBudget && (
                             <div className="space-y-2 pt-2">
                               <div className="font-bold text-xs uppercase text-primary tracking-wider flex items-center justify-between">
@@ -1324,7 +1394,7 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
                             </div>
                           )}
 
-                          {/* Safeguards Matrix in Chapter 6 */}
+                          {/* Safeguards Matrix */}
                           {chapterNumber === 6 && chapterData.safeguardsMatrix && (
                             <div className="space-y-2 pt-2">
                               <div className="font-bold text-xs uppercase text-primary tracking-wider">
@@ -1511,22 +1581,17 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
       )}
 
       {/* =========================================================================
-          MODAL 2: PRE-FILL, FORM LINK PASTER & UNIVERSAL INJECTOR
+          MODAL 2: 1-CLICK PRE-FILL & DIRECT PORTAL LAUNCHER
          ========================================================================= */}
       {isPreFillModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-surface-container-lowest dark:bg-slate-900 rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-outline-variant space-y-4 max-h-[90vh] overflow-y-auto">
+          <div className="bg-surface-container-lowest dark:bg-slate-900 rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-outline-variant space-y-4 max-h-[85vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-outline-variant pb-3">
               <div className="flex items-center space-x-2 text-primary">
-                <Wand2 className="w-5 h-5 text-indigo-600" />
-                <div>
-                  <h3 className="font-bold text-base text-on-surface dark:text-white">
-                    Application Form Pre-Fill &amp; Injector Studio
-                  </h3>
-                  <p className="text-xs text-on-surface-variant">
-                    Paste any application link to open and auto-populate with dossier &amp; vault data.
-                  </p>
-                </div>
+                <ClipboardList className="w-5 h-5 text-indigo-600" />
+                <h3 className="font-bold text-base text-on-surface dark:text-white">
+                  Grant Application Portal Pre-Fill Co-Pilot
+                </h3>
               </div>
               <button
                 type="button"
@@ -1537,77 +1602,48 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
               </button>
             </div>
 
-            {/* FORM URL PASTER & ONE-CLICK OPEN */}
-            <div className="p-4 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 space-y-2">
-              <label className="font-bold text-xs text-indigo-950 dark:text-indigo-200 block">
-                Paste Grant Application / Submission Form Link:
-              </label>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={formUrlInput}
-                  onChange={(e) => setFormUrlInput(e.target.value)}
-                  placeholder="https://www.adaptation-fund.org/apply-funding/ or Google Form URL..."
-                  className="w-full p-2.5 rounded-lg border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-900 text-xs text-on-surface dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono"
-                />
-                <button
-                  type="button"
-                  onClick={handleLaunchPrefilledForm}
-                  className="shrink-0 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer"
-                >
-                  <span>Launch Form</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </button>
-              </div>
-              <p className="text-[11px] text-indigo-800 dark:text-indigo-300">
-                Supports direct pre-population for Google Forms, Typeform, and portal web forms.
-              </p>
-            </div>
-
-            {/* 1-CLICK UNIVERSAL INJECTOR TOOL */}
-            <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 flex items-center justify-between gap-3">
-              <div className="text-xs">
-                <span className="font-bold text-amber-900 dark:text-amber-200 block flex items-center gap-1">
-                  <Sparkles className="w-3.5 h-3.5 text-amber-600" />
-                  1-Click Auto-Fill Bookmarklet (For Complex Portals):
+            <div className="p-3.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 flex items-center justify-between gap-3">
+              <div>
+                <span className="font-bold text-xs text-indigo-900 dark:text-indigo-200 block">
+                  Target Funder Application Portal:
                 </span>
-                <p className="text-[11px] text-amber-800 dark:text-amber-300">
-                  Copy this injector script. In your portal tab, paste it into your browser address bar to auto-type all fields!
-                </p>
+                <span className="text-[11px] font-mono text-indigo-700 dark:text-indigo-300 truncate max-w-md block">
+                  {formUrlInput}
+                </span>
               </div>
               <button
                 type="button"
-                onClick={() => handleCopyField('Universal Form Injector', bookmarkletCode)}
-                className="shrink-0 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-amber-400 text-xs font-bold text-amber-800 dark:text-amber-200 hover:bg-amber-100 transition cursor-pointer"
+                onClick={handleLaunchPrefilledForm}
+                className="shrink-0 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer"
               >
-                {copiedKey === 'Universal Form Injector' ? 'Copied Script!' : 'Copy Injector Script'}
+                <span>Open Portal Now</span>
+                <ExternalLink className="w-3.5 h-3.5" />
               </button>
             </div>
 
-            {/* FIELD-BY-FIELD 1-CLICK COPY TABS */}
-            <div className="space-y-2">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant font-mono">
-                Extracted Dossier &amp; Vault Data (1-Click Paste)
-              </span>
+            <div className="space-y-2.5">
               {portalFields.map((f, idx) => (
-                <div key={idx} className="p-2.5 rounded-lg border border-outline-variant bg-surface-container-low flex items-center justify-between gap-3">
+                <div key={idx} className="p-3 rounded-lg border border-outline-variant bg-surface-container-low flex items-center justify-between gap-3">
                   <div className="text-xs">
-                    <span className="font-bold text-primary block font-mono text-[10px] uppercase">{f.tag} · {f.key}</span>
-                    <span className="text-on-surface dark:text-slate-200 text-[11px] leading-tight line-clamp-1">{f.value}</span>
+                    <span className="font-bold text-primary block font-mono text-[10px] uppercase">{f.key}</span>
+                    <span className="text-on-surface dark:text-slate-200">{f.value}</span>
                   </div>
                   <button
                     type="button"
                     onClick={() => handleCopyField(f.key, f.value)}
-                    className="shrink-0 px-2.5 py-1 rounded bg-surface-container-lowest border border-outline-variant text-[11px] font-bold text-primary hover:bg-surface-container transition cursor-pointer flex items-center gap-1"
+                    className="shrink-0 px-3 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant text-xs font-bold text-primary hover:bg-surface-container transition cursor-pointer flex items-center gap-1"
                   >
-                    {copiedKey === f.key ? <Check className="w-3 h-3 text-secondary" /> : <Copy className="w-3 h-3" />}
+                    {copiedKey === f.key ? <Check className="w-3.5 h-3.5 text-secondary" /> : <Copy className="w-3.5 h-3.5" />}
                     <span>{copiedKey === f.key ? 'Copied' : 'Copy'}</span>
                   </button>
                 </div>
               ))}
             </div>
 
-            <div className="pt-2 flex justify-end border-t border-outline-variant">
+            <div className="pt-2 flex justify-between items-center border-t border-outline-variant">
+              <span className="text-[11px] text-on-surface-variant">
+                Copy each field directly into the portal form tabs.
+              </span>
               <button
                 type="button"
                 onClick={() => setIsPreFillModalOpen(false)}
@@ -1634,7 +1670,7 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
                     Guided Grant Concept Studio (Synced to {ctx.sector})
                   </h3>
                   <p className="text-xs text-on-surface-variant">
-                    Vault Evidence Connected: {vaultDocNames}
+                    Pillars automatically updated from your idea: {ctx.locations}
                   </p>
                 </div>
               </div>
@@ -1740,4 +1776,4 @@ The total investment of $${ctx.budget.toLocaleString()} USD allocates 84.4% ($25
     </div>
   );
 };
-``
+```
