@@ -187,7 +187,24 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
   }, [letterhead]);
 
   // 3. Form URL Input for Pre-Fill Engine
-  const [formUrlInput, setFormUrlInput] = useState<string>('https://www.adaptation-fund.org/apply-funding/innovation-grants/');
+    // Dynamically extract portal link
+  const detectedPortalUrl = useMemo(() => {
+    const ideaLink = (projectIdea ? projectIdea : '').match(/https?:\/\/[^\s"'<>]+/i);
+    if (ideaLink) return ideaLink[0];
+    const promptLink = (grantPrompt ? grantPrompt : '').match(/https?:\/\/[^\s"'<>]+/i);
+    if (promptLink) return promptLink[0];
+    if ((proposal as any)?.portalUrl) return (proposal as any).portalUrl;
+    if ((proposal as any)?.url) return (proposal as any).url;
+    return 'https://www.adaptation-fund.org/apply-funding/innovation-grants/';
+  }, [projectIdea, grantPrompt, proposal]);
+
+  const [formUrlInput, setFormUrlInput] = useState<string>(detectedPortalUrl);
+
+  useEffect(() => {
+    if (detectedPortalUrl) {
+      setFormUrlInput(detectedPortalUrl);
+    }
+  }, [detectedPortalUrl]);
   const [isPreFillModalOpen, setIsPreFillModalOpen] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
