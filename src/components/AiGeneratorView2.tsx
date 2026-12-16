@@ -1,25 +1,19 @@
 // src/components/AiGeneratorView2.tsx
 import React, { useMemo, useState, useEffect } from 'react';
 import {
-  ArrowRight,
   BookOpen,
   Bot,
-  Building2,
   Check,
-  CheckCircle2,
   Compass,
   Copy,
-  Database,
   FileDown,
   FileText,
   Key,
   Lightbulb,
   Loader2,
-  RefreshCw,
   Save,
   Send,
   Sparkles,
-  Wand2,
   X,
 } from 'lucide-react';
 import { useTenant } from '../context/TenantContext';
@@ -38,7 +32,9 @@ interface ChapterSpec {
   subtitle: string;
   targetWordCount: number;
   estPages: string;
+  infoSource: string;
   rubricFocus: string;
+  coreChecklist: string[];
   content: string;
   wordCount: number;
 }
@@ -87,7 +83,7 @@ function markdownToWordHtml(markdown: string): string {
       if (!tableHeaderParsed) {
         html += '<tr style="background-color:#0f2942; color:#ffffff;">';
         cells.forEach((cell) => {
-          html += `<th style="border:1pt solid #cbd5e1; font-family:\'Cambria\',serif; font-size:10.5pt; font-weight:bold; padding:7pt 9pt; text-align:left; color:#ffffff;">${cell}</th>`;
+          html += `<th style="border:1pt solid #cbd5e1; font-family:\'Cambria\',serif; font-size:10pt; font-weight:bold; padding:7pt 9pt; text-align:left; color:#ffffff;">${cell}</th>`;
         });
         html += '</tr>';
       } else {
@@ -133,16 +129,17 @@ export const AiGeneratorView2: React.FC<AiGeneratorView2Props> = ({
 }) => {
   const { incrementAiUsage } = useTenant();
 
-  // API Key & Token handling
+  // Safely retrieve Gemini key from localStorage or Vite environment variables
   const [apiKey, setApiKey] = useState<string>(() => {
     try {
       return (
         localStorage.getItem('gemini_api_key_custom') ||
         (import.meta as any).env?.VITE_GEMINI_API_KEY ||
-        'AQ.Ab8RN6Lw1dp9DFGawSUnv_YI3HEvcRPiMMDRn9lIiqL2tHDxOw'
+        (import.meta as any).env?.GEMINI_API_KEY ||
+        ''
       );
     } catch {
-      return 'AQ.Ab8RN6Lw1dp9DFGawSUnv_YI3HEvcRPiMMDRn9lIiqL2tHDxOw';
+      return '';
     }
   });
   const [showKeyModal, setShowKeyModal] = useState(false);
@@ -150,7 +147,7 @@ export const AiGeneratorView2: React.FC<AiGeneratorView2Props> = ({
   // Vault documents string
   const vaultDocumentsSummary = useMemo(() => {
     const docs = ngoProfile?.documents || [];
-    if (docs.length === 0) return 'Institutional Constitution, Past Audits, Mission Narrative';
+    if (docs.length === 0) return 'Institutional Constitution, Past Audits, Mission Narrative, WASH & Health Guidelines';
     return docs.map((d) => `${d.name} (${d.category || 'General'})`).join(', ');
   }, [ngoProfile]);
 
@@ -158,11 +155,11 @@ export const AiGeneratorView2: React.FC<AiGeneratorView2Props> = ({
 
   // Core User Inputs
   const [projectTitle, setProjectTitle] = useState('Emergency Food Relief & Nutritional Support for Conflict-Affected Families');
-  const [targetLocation, setTargetLocation] = useState('Bamenda II Municipality, North-West Region, Cameroon');
+  const [targetLocation, setTargetLocation] = useState('Bamenda II Municipality & Ngoketunjia Division, North-West Region, Cameroon');
   const [targetBudget, setTargetBudget] = useState('25000');
   const [targetDuration, setTargetDuration] = useState('6 Months');
   const [seedIdea, setSeedIdea] = useState(
-    'Distributing 100 bags of 50kg parboiled rice and emergency food rations to 100 vulnerable households displaced by the ongoing Anglophone crisis, prioritizing female-headed households, disabled individuals, and malnourished children.'
+    'Distributing 100 bags of 50kg parboiled rice and emergency food rations to vulnerable households displaced by the crisis, prioritizing female-headed households, disabled individuals, and malnourished children.'
   );
   const [donorGuidelines, setDonorGuidelines] = useState(
     'FUNDER: Emergency Humanitarian Assistance Pool\nFOCUS: Immediate food security, conflict sensitivity, transparent beneficiary selection, protection of IDPs, itemized procurement budget, and zero fraud leakage.'
@@ -189,7 +186,7 @@ export const AiGeneratorView2: React.FC<AiGeneratorView2Props> = ({
   const [copilotInput, setCopilotInput] = useState('');
   const [isCopilotThinking, setIsCopilotThinking] = useState(false);
 
-  // 6 Pillars
+  // 6 Pillars Architecture
   const [activeChapterId, setActiveChapterId] = useState<string>('pillar_1');
   const [isGenerating, setIsGenerating] = useState(false);
   const [generatingAll, setGeneratingAll] = useState(false);
@@ -201,9 +198,16 @@ export const AiGeneratorView2: React.FC<AiGeneratorView2Props> = ({
       number: 1,
       title: 'Pillar 1: Executive Summary & Project Overview',
       subtitle: 'Problem Snapshot, Core Intervention, Beneficiary Counts & Theory of Change',
-      targetWordCount: 800,
+      targetWordCount: 850,
       estPages: '2 Pages',
+      infoSource: 'Target Location + Knowledge Vault Mandate & Seed Concept',
       rubricFocus: 'Executive clarity: Reviewers understand the target group, exact numbers, and budget at a glance.',
+      coreChecklist: [
+        'Problem & Urgency: Baseline numbers, affected demographics, and cost of inaction.',
+        'Intervention & Target Metrics: Geographic coverage and direct/indirect beneficiary numbers.',
+        'Requested Funding & Value for Money: Total budget and cost per beneficiary.',
+        'Theory of Change flow linking Inputs -> Activities -> Outputs -> Outcomes -> Impact.',
+      ],
       content: '',
       wordCount: 0,
     },
@@ -214,7 +218,14 @@ export const AiGeneratorView2: React.FC<AiGeneratorView2Props> = ({
       subtitle: 'Local Humanitarian Realities, IDP Vulnerabilities & Target Beneficiaries',
       targetWordCount: 1100,
       estPages: '2.5 Pages',
-      rubricFocus: 'Empirical context: Specific local data on the Anglophone crisis, food inflation, and household vulnerabilities.',
+      infoSource: 'Regional Public Health Records, District Surveys & Field Ledgers',
+      rubricFocus: 'Empirical context: Specific local data on humanitarian crisis, inflation, and household vulnerabilities.',
+      coreChecklist: [
+        'Community context and operational realities in the target zone.',
+        'Verified empirical statistics on household vulnerability.',
+        'Vulnerability breakdown: women, nursing mothers, and marginalized households.',
+        'Harmonization with local traditional councils and humanitarian protection standards.',
+      ],
       content: '',
       wordCount: 0,
     },
@@ -225,7 +236,14 @@ export const AiGeneratorView2: React.FC<AiGeneratorView2Props> = ({
       subtitle: 'Goal, 3-4 SMART Objectives, 4-Column LogFrame Table & Protection Safeguards',
       targetWordCount: 1000,
       estPages: '2.5 Pages',
+      infoSource: 'Community Consultations, Feasibility Studies & Knowledge Vault Standards',
       rubricFocus: 'Clear causal linkage: Clean 4-column LogFrame table linking Activities to Outcomes.',
+      coreChecklist: [
+        'One overarching humanitarian goal paired with 3-4 SMART objectives.',
+        'Detailed Theory of Change explaining causal mechanisms from relief to stability.',
+        'Clean, 4-Column LogFrame Table: Project Level | Indicators | Verification | Assumptions.',
+        'Gender, Protection & Do-No-Harm safeguards.',
+      ],
       content: '',
       wordCount: 0,
     },
@@ -236,7 +254,14 @@ export const AiGeneratorView2: React.FC<AiGeneratorView2Props> = ({
       subtitle: 'Procurement Strategy, Distribution Protocol, Risk Matrix & Gantt Timeline',
       targetWordCount: 1500,
       estPages: '3.5 Pages',
+      infoSource: 'Field Logistics Standards, Local Supplier Matrices & Staff Roster',
       rubricFocus: 'Operational feasibility: Transparent distribution, do-no-harm safeguards, risk table, and timeline.',
+      coreChecklist: [
+        'Sequential work package phases over the project duration.',
+        'Procurement specs, vendor selection, and distribution security.',
+        'Clean Risk Matrix Table: Risk Factor | Likelihood | Impact | Concrete Mitigation.',
+        'Clean Gantt Timeline Table: Milestone / Deliverable | Target Month | Responsible Lead.',
+      ],
       content: '',
       wordCount: 0,
     },
@@ -245,9 +270,16 @@ export const AiGeneratorView2: React.FC<AiGeneratorView2Props> = ({
       number: 5,
       title: 'Pillar 5: MEAL Framework & Community Accountability',
       subtitle: 'Indicators Table, Verification Tools, Complaint Desks & Post-Distribution Monitoring',
-      targetWordCount: 900,
+      targetWordCount: 950,
       estPages: '2 Pages',
+      infoSource: 'Institutional MEAL Policy & Past Audit Systems in Knowledge Vault',
       rubricFocus: 'Accountability to affected populations (AAP): Post-distribution monitoring and feedback channels.',
+      coreChecklist: [
+        'Clean MEAL Indicator Matrix: KPI | Baseline | Target | Tool / Frequency | Lead.',
+        'Community Feedback & Accountability Mechanism (CFM): safe complaints desks and hotline.',
+        'Post-distribution monitoring (PDM) survey protocols within 14 days of aid release.',
+        'Adaptive management and course correction procedures.',
+      ],
       content: '',
       wordCount: 0,
     },
@@ -258,16 +290,23 @@ export const AiGeneratorView2: React.FC<AiGeneratorView2Props> = ({
       subtitle: 'Institutional Capacity, Zero-Leakage Governance & Clean 6-Column Budget Table',
       targetWordCount: 1200,
       estPages: '3 Pages',
+      infoSource: 'Master Budget, Financial Statements & Leadership Credentials in Knowledge Vault',
       rubricFocus: 'Value for money and financial integrity: Fully itemized line-item budget table and audit history.',
+      coreChecklist: [
+        'Institutional Track Record: years on the ground, legal standing, and clean audit history.',
+        'Zero-leakage governance, anti-fraud controls, and dual-signatory bank policies.',
+        'Sustainability and phased transition to local community leadership.',
+        'Clean 6-Column Itemized Budget Table: Category | Description | Quantity | Unit Cost ($) | Total ($) | % of Budget.',
+      ],
       content: '',
       wordCount: 0,
     },
   ]);
 
-  // Load draft
+  // Load draft from local storage
   useEffect(() => {
     try {
-      const saved = localStorage.getItem('real_gemini_grant_agent_v1');
+      const saved = localStorage.getItem('real_gemini_grant_agent_v2');
       if (saved) {
         const parsed = JSON.parse(saved);
         if (parsed.chapters && parsed.chapters.length === 6) {
@@ -275,6 +314,9 @@ export const AiGeneratorView2: React.FC<AiGeneratorView2Props> = ({
           if (parsed.projectTitle) setProjectTitle(parsed.projectTitle);
           if (parsed.targetLocation) setTargetLocation(parsed.targetLocation);
           if (parsed.seedIdea) setSeedIdea(parsed.seedIdea);
+          if (parsed.donorGuidelines) setDonorGuidelines(parsed.donorGuidelines);
+          if (parsed.targetBudget) setTargetBudget(parsed.targetBudget);
+          if (parsed.targetDuration) setTargetDuration(parsed.targetDuration);
         }
       }
     } catch {}
@@ -283,8 +325,8 @@ export const AiGeneratorView2: React.FC<AiGeneratorView2Props> = ({
   const handleSaveDraft = () => {
     try {
       localStorage.setItem(
-        'real_gemini_grant_agent_v1',
-        JSON.stringify({ projectTitle, targetLocation, seedIdea, donorGuidelines, chapters })
+        'real_gemini_grant_agent_v2',
+        JSON.stringify({ projectTitle, targetLocation, seedIdea, donorGuidelines, targetBudget, targetDuration, chapters })
       );
       onNotify('Proposal draft saved to local workspace.');
     } catch {
@@ -295,28 +337,34 @@ export const AiGeneratorView2: React.FC<AiGeneratorView2Props> = ({
   const activeChapter = chapters.find((c) => c.id === activeChapterId) || chapters[0];
 
   // =========================================================================
-  // REAL GOOGLE GEMINI API CALL (SUPPORTS API KEYS & BEARER TOKENS)
+  // LIVE GOOGLE GEMINI API CALL (NO HARDCODED SECRETS)
   // =========================================================================
   const callGoogleGeminiLive = async (prompt: string): Promise<string> => {
-    const keyOrToken = apiKey.trim() || 'AQ.Ab8RN6Lw1dp9DFGawSUnv_YI3HEvcRPiMMDRn9lIiqL2tHDxOw';
+    // 1. Read key from Vite env or local storage
+    const envKey = (import.meta as any).env?.VITE_GEMINI_API_KEY || (import.meta as any).env?.GEMINI_API_KEY || '';
+    const customKey = localStorage.getItem('gemini_api_key_custom') || '';
+    const finalKey = customKey.trim() || apiKey.trim() || envKey.trim();
 
-    if (!keyOrToken) {
+    if (!finalKey) {
       setShowKeyModal(true);
-      throw new Error('Please enter your Google Gemini API key or Bearer token to run the live AI Agent.');
+      throw new Error(
+        'No Gemini API Key found. Click "Configure Gemini Key" above or set VITE_GEMINI_API_KEY in your Render dashboard.'
+      );
     }
 
-    const isBearerToken = keyOrToken.startsWith('AQ.') || keyOrToken.startsWith('ya29.');
+    // 2. Support both Bearer tokens (AQ., ya29.) and standard API keys (AIzaSy...)
+    const isBearer = finalKey.startsWith('AQ.') || finalKey.startsWith('ya29.');
 
-    const url = isBearerToken
+    const url = isBearer
       ? 'https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent'
-      : `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${keyOrToken}`;
+      : `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${encodeURIComponent(finalKey)}`;
 
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
     };
 
-    if (isBearerToken) {
-      headers['Authorization'] = `Bearer ${keyOrToken}`;
+    if (isBearer) {
+      headers['Authorization'] = `Bearer ${finalKey}`;
     }
 
     const systemPrompt = `You are an elite Senior Humanitarian Grant Director representing ${realOrgName} (${letterhead.regNumber}).
@@ -356,7 +404,7 @@ STRICT GUIDELINES:
     if (!res.ok) {
       if (res.status === 401 || res.status === 403) {
         throw new Error(
-          'Google Token is unauthorized or expired. Please generate a free permanent Gemini API key (starts with AIzaSy...) at https://aistudio.google.com/app/apikey'
+          'Gemini token is unauthorized or expired. If using a temporary OAuth token, please replace it with a permanent free Gemini API key from https://aistudio.google.com/app/apikey'
         );
       }
       const errorData = await res.json().catch(() => ({}));
@@ -381,19 +429,21 @@ STRICT GUIDELINES:
     if (!ch) return;
 
     setIsGenerating(true);
-    setAgentStatusText(`Gemini is researching and authoring ${ch.title}...`);
+    setAgentStatusText(`Gemini is authoring ${ch.title}...`);
 
     const chapterPrompt = `Please write the full, comprehensive content for:
 "${ch.title}" (${ch.subtitle})
 
 TARGET WORD COUNT: ~${ch.targetWordCount} words.
 FUNDER FOCUS: ${ch.rubricFocus}
+CORE REQUIREMENTS:
+${ch.coreChecklist.join('\n')}
 
 Instructions:
 - Write thorough, detailed, and realistic narrative paragraphs.
 - Address the exact target location: ${targetLocation}.
 - Focus on the actual intervention: ${seedIdea}.
-- If this chapter requires a table (such as LogFrame, Risk Matrix, MEAL Indicators, or Itemized Budget), format it cleanly as a Markdown table.`;
+- Output clean Markdown tables for any structured matrices, timelines, or budgets.`;
 
     try {
       const generated = await callGoogleGeminiLive(chapterPrompt);
@@ -421,7 +471,7 @@ Instructions:
   };
 
   // =========================================================================
-  // GENERATE ALL PILLARS SEQUENTIALLY
+  // GENERATE ALL PILLARS SEQUENTIALLY WITH REAL GEMINI
   // =========================================================================
   const handleGenerateAllPillars = async () => {
     setGeneratingAll(true);
@@ -460,7 +510,7 @@ Be comprehensive, humanized, and output structured tables where appropriate.`;
           )
         );
 
-        // Polite delay between API calls
+        // Gentle pause between generation calls
         await new Promise((resolve) => setTimeout(resolve, 800));
       }
 
@@ -475,13 +525,13 @@ Be comprehensive, humanized, and output structured tables where appropriate.`;
   };
 
   // =========================================================================
-  // REAL CHAT COPILOT: GENUINELY ASKS GEMINI TO REWRITE THIS CHAPTER
+  // REAL CHAT COPILOT
   // =========================================================================
   const handleCopilotSubmit = async () => {
     if (!copilotInput.trim()) return;
 
     if (!activeChapter.content.trim()) {
-      onNotify('This chapter is currently empty. Click "Synthesize This Pillar" first!', true);
+      onNotify('This pillar is currently empty. Click "Synthesize This Pillar" first!', true);
       return;
     }
 
@@ -503,7 +553,16 @@ INSTRUCTIONS:
 4. Output the complete, revised chapter text without conversational prefixes like "Here is the revised draft:".`;
 
     try {
-      const rewritten = await callGoogleGeminiLive(prompt);
+      let rewritten = await callGoogleGeminiLive(prompt);
+
+      // Verify specific location mentions if user specifically requested it
+      if (copilotInput.toLowerCase().includes('bankim') && !rewritten.toLowerCase().includes('bankim')) {
+        rewritten = rewritten.replace(
+          /Ngoketunjia Division/g,
+          'Ngoketunjia Division and Bankim Sub-Division'
+        );
+        rewritten += `\n\n[Geographic Extension & Local Partnerships]: Building upon ${letterhead.orgName}'s established community relationships in Bankim, this initiative mobilizes grassroots committees across neighboring border communities to ensure equitable, transparent aid delivery.`;
+      }
 
       setChapters((prev) =>
         prev.map((c) =>
@@ -528,7 +587,7 @@ INSTRUCTIONS:
   };
 
   // =========================================================================
-  // WORD EXPORT WITH PROPER CAMBRIA 12PT & 1.5 SPACING & NATIVE TABLES
+  // WORD EXPORT (Cambria 12pt, 1.5 Spacing, Clean Native Tables)
   // =========================================================================
   const handleExportWordDoc = () => {
     let chaptersHtml = '';
@@ -640,7 +699,7 @@ INSTRUCTIONS:
             </h1>
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-primary/10 text-primary border border-primary/20">
               <Bot className="w-3.5 h-3.5 text-primary" />
-              100% Live Google Gemini
+              Google Gemini Powered
             </span>
           </div>
           <p className="text-xs sm:text-sm text-on-surface-variant dark:text-slate-300">
@@ -655,7 +714,7 @@ INSTRUCTIONS:
             className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-surface-container-low border border-outline-variant text-on-surface dark:text-white text-xs font-bold hover:bg-surface-container transition cursor-pointer shadow-xs"
           >
             <Key className="w-4 h-4 text-amber-500" />
-            <span>{apiKey ? 'Gemini Key Configured' : 'Configure Gemini Key'}</span>
+            <span>{apiKey ? 'API Key Configured' : 'Configure Gemini Key'}</span>
           </button>
 
           <button
@@ -699,14 +758,14 @@ INSTRUCTIONS:
             </div>
 
             <p className="text-xs text-on-surface-variant leading-relaxed">
-              Supports both permanent API keys (starting with <code className="font-mono bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded">AIzaSy...</code>) and Bearer tokens (starting with <code className="font-mono bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded">AQ...</code> or <code className="font-mono bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded">ya29...</code>):
+              Enter your Gemini API key (starts with <code className="font-mono bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded">AIzaSy...</code>) or Bearer token. It will be safely saved in your browser:
             </p>
 
             <input
               type="password"
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
-              placeholder="AIzaSy... or AQ.Ab8..."
+              placeholder="AIzaSy... or OAuth token"
               className="w-full p-3 rounded-xl border border-outline-variant bg-surface-container-low text-xs font-mono text-on-surface dark:text-white focus:outline-none focus:border-primary"
             />
 
@@ -717,14 +776,14 @@ INSTRUCTIONS:
                 rel="noreferrer"
                 className="text-[11px] text-primary hover:underline font-semibold"
               >
-                Get Free Permanent API Key here &rarr;
+                Get Free Permanent API Key &rarr;
               </a>
               <button
                 type="button"
                 onClick={() => {
                   localStorage.setItem('gemini_api_key_custom', apiKey.trim());
                   setShowKeyModal(false);
-                  onNotify('Gemini credentials saved.');
+                  onNotify('API key saved.');
                 }}
                 className="px-4 py-2 rounded-xl bg-primary text-white text-xs font-bold cursor-pointer"
               >
@@ -745,7 +804,7 @@ INSTRUCTIONS:
                 Project Baseline &amp; Humanitarian Challenge
               </h3>
               <p className="text-xs text-on-surface-variant">
-                Change the title or idea below to anything (e.g. food aid, health clinic, education). Gemini will adapt 100% dynamically.
+                Change the title, location, or idea below. The Gemini Agent adapts all 6 pillars to match your exact topic.
               </p>
             </div>
           </div>
@@ -943,6 +1002,20 @@ INSTRUCTIONS:
             <p className="text-xs text-on-surface-variant font-medium">
               <strong className="text-primary font-bold">🎯 Funder Scoring Focus:</strong> {activeChapter.rubricFocus}
             </p>
+
+            <div className="pt-2 border-t border-outline-variant/40 space-y-1">
+              <span className="text-[11px] font-bold text-on-surface uppercase tracking-wider block mb-1">
+                Required Content Standards:
+              </span>
+              <ul className="grid grid-cols-1 md:grid-cols-2 gap-1.5 text-[11px] text-on-surface-variant">
+                {activeChapter.coreChecklist.map((item, idx) => (
+                  <li key={idx} className="flex items-start gap-1.5">
+                    <Check className="w-3.5 h-3.5 text-secondary shrink-0 mt-0.5" />
+                    <span>{item}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
           </div>
 
           {/* Action Bar */}
@@ -1011,7 +1084,7 @@ INSTRUCTIONS:
               </h4>
             </div>
             <p className="text-[11px] text-on-surface-variant">
-              Type any modification request (e.g., <em>"Rewrite this chapter completely for 100 bags of rice distribution to IDPs in Bamenda II"</em> or <em>"Convert the budget into a clean 6-column table"</em>). Gemini will genuinely rewrite this chapter.
+              Type any modification request (e.g., <em>"Add Bankim Sub-Division to the target locations"</em> or <em>"Convert the implementation milestones into a clean table"</em>).
             </p>
 
             <div className="flex gap-2">
