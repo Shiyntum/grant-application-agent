@@ -1,3 +1,4 @@
+// src/components/AppShell.tsx
 import React, { useState } from 'react';
 import {
   Bell,
@@ -17,6 +18,7 @@ import {
   Plus,
   Search,
   Settings,
+  Sparkles,
   Users,
   X,
 } from 'lucide-react';
@@ -56,7 +58,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [logoClicks, setLogoClicks] = useState(0);
 
-  // Full Navigation List with New Grant Tracker
+  // Full Navigation List including AI Generator 2 (Full Grant Writer)
   const navItems: {
     id: AppRoute;
     label: string;
@@ -65,6 +67,7 @@ export const AppShell: React.FC<AppShellProps> = ({
     { id: 'dashboard', label: t('navDashboard'), icon: LayoutDashboard },
     { id: 'matchmaker', label: t('navMatchmaker'), icon: Search },
     { id: 'generator', label: t('navGenerator'), icon: FilePenLine },
+    { id: 'generator2', label: 'Full Grant Writer (20-Page)', icon: Sparkles },
     { id: 'tracker', label: 'Grant Tracker', icon: CheckSquare },
     { id: 'database', label: t('navDatabase'), icon: Database },
     { id: 'team', label: t('navTeam'), icon: Users },
@@ -78,7 +81,6 @@ export const AppShell: React.FC<AppShellProps> = ({
     setDrawerOpen(false);
   };
 
-  // 5-Click Secret Easter Egg Handler
   const handleLogoClick = () => {
     const nextCount = logoClicks + 1;
     if (nextCount >= 5) {
@@ -103,6 +105,16 @@ export const AppShell: React.FC<AppShellProps> = ({
           <ChevronRight className="w-4 h-4 text-outline shrink-0" />
           <span className="text-on-surface dark:text-white font-medium truncate">
             {t('navAutoFill')}
+          </span>
+        </div>
+      );
+    }
+
+    if (activeRoute === 'generator2') {
+      return (
+        <div className="flex items-center gap-2 text-[13px] text-on-surface-variant dark:text-slate-300 min-w-0">
+          <span className="text-on-surface dark:text-white font-medium whitespace-nowrap">
+            Full Grant Writer (20-Page Suite)
           </span>
         </div>
       );
@@ -146,7 +158,6 @@ export const AppShell: React.FC<AppShellProps> = ({
 
   return (
     <div className="min-h-screen flex bg-background dark:bg-slate-950 text-on-background dark:text-slate-100">
-      {/* Mobile Drawer Backdrop */}
       {drawerOpen && (
         <div
           aria-hidden="true"
@@ -155,14 +166,13 @@ export const AppShell: React.FC<AppShellProps> = ({
         />
       )}
 
-      {/* Persistent 248px Left Navigation Sidebar */}
+      {/* Persistent Left Navigation Sidebar */}
       <aside
         className={`fixed top-0 left-0 z-50 lg:sticky lg:z-20 h-screen w-[248px] shrink-0 bg-surface-container-lowest dark:bg-slate-900 border-r border-outline-variant dark:border-slate-800 flex flex-col px-3 py-4 gap-1 transition-transform duration-200 ease-out no-print ${
           drawerOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         }`}
       >
         <div className="flex items-center justify-between px-3 py-2 mb-2">
-          {/* Logo with 5-Click Easter Egg */}
           <button
             type="button"
             onClick={handleLogoClick}
@@ -264,7 +274,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         </div>
 
         {/* Sidebar Nav */}
-        <nav aria-label="Main Navigation" className="flex-1 flex flex-col gap-1">
+        <nav aria-label="Main Navigation" className="flex-1 flex flex-col gap-1 overflow-y-auto">
           {(navItems || []).map((item) => {
             const Icon = item.icon;
             const isActive =
@@ -321,7 +331,6 @@ export const AppShell: React.FC<AppShellProps> = ({
             </div>
 
             <div className="flex items-center gap-2.5 shrink-0 relative">
-              {/* Bilingual Toggle */}
               <div
                 role="group"
                 aria-label="Interface Language"
@@ -344,7 +353,6 @@ export const AppShell: React.FC<AppShellProps> = ({
                 ))}
               </div>
 
-              {/* Notifications */}
               <button
                 type="button"
                 aria-label="Notifications"
@@ -405,7 +413,6 @@ export const AppShell: React.FC<AppShellProps> = ({
                 </div>
               )}
 
-              {/* User Menu */}
               {user && (
                 <div className="relative pl-2 border-l border-outline-variant dark:border-slate-700">
                   <button
