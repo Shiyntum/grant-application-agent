@@ -1,3 +1,4 @@
+// src/App.tsx
 import { GrantTrackerView } from './components/GrantTrackerView';
 import { AdminConsoleView } from './components/AdminConsoleView';
 import { ShieldAlert } from 'lucide-react';
@@ -14,6 +15,7 @@ import { AppShell } from './components/AppShell';
 import { DashboardView } from './components/DashboardView';
 import { GrantMatchmakerView } from './components/GrantMatchmakerView';
 import { AiGeneratorView } from './components/AiGeneratorView';
+import { AiGeneratorView2 } from './components/AiGeneratorView2';
 import { AutoFillView } from './components/AutoFillView';
 import { NgoDatabaseView } from './components/NgoDatabaseView';
 import { TeamBillingView } from './components/TeamBillingView';
@@ -70,7 +72,7 @@ export default function App() {
   const [newOrgLang, setNewOrgLang] = useState<LanguageCode>('en');
   const [newOrgPlan, setNewOrgPlan] = useState<TenantPlan>('Growth NGO');
 
-  // Sign-in form state (only shown if user explicitly signs out)
+  // Sign-in form state
   const [loginName, setLoginName] = useState('Jordan Davis');
   const [loginEmail, setLoginEmail] = useState('jordan@cleanwatercollective.org');
 
@@ -656,6 +658,14 @@ export default function App() {
                   onOpenPreFillModal={() => setPreFillModalOpen(true)}
                   onOpenFullAutoFill={() => setActiveRoute('autofill')}
                   settings={activeWorkspace.settings}
+                  onNotify={showToast}
+                />
+              )}
+
+              {activeRoute === 'generator2' && (
+                <AiGeneratorView2
+                  ngoProfile={activeWorkspace.ngoProfile}
+                  orgProfileText={activeWorkspace.orgProfileText}
                   onNotify={showToast}
                 />
               )}
