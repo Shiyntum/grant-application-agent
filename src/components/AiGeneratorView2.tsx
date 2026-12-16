@@ -132,12 +132,12 @@ export const AiGeneratorView2: React.FC<AiGeneratorView2Props> = ({
   // Safely retrieve Gemini key from localStorage or Vite environment variables
   const [apiKey, setApiKey] = useState<string>(() => {
     try {
-      return (
+      const stored =
         localStorage.getItem('gemini_api_key_custom') ||
         (import.meta as any).env?.VITE_GEMINI_API_KEY ||
         (import.meta as any).env?.GEMINI_API_KEY ||
-        ''
-      );
+        '';
+      return stored.trim().replace(/[,; ]+$/, '');
     } catch {
       return '';
     }
@@ -337,13 +337,12 @@ export const AiGeneratorView2: React.FC<AiGeneratorView2Props> = ({
   const activeChapter = chapters.find((c) => c.id === activeChapterId) || chapters[0];
 
   // =========================================================================
-  // LIVE GOOGLE GEMINI API CALL (NO HARDCODED SECRETS)
+  // 100% LIVE GOOGLE GEMINI CALL (USING PROVEN gemini-flash-latest)
   // =========================================================================
   const callGoogleGeminiLive = async (prompt: string): Promise<string> => {
-    // 1. Read key from Vite env or local storage
     const envKey = (import.meta as any).env?.VITE_GEMINI_API_KEY || (import.meta as any).env?.GEMINI_API_KEY || '';
     const customKey = localStorage.getItem('gemini_api_key_custom') || '';
-    const finalKey = customKey.trim() || apiKey.trim() || envKey.trim();
+    const finalKey = (customKey.trim() || apiKey.trim() || envKey.trim()).replace(/[,; ]+$/, '');
 
     if (!finalKey) {
       setShowKeyModal(true);
@@ -352,20 +351,12 @@ export const AiGeneratorView2: React.FC<AiGeneratorView2Props> = ({
       );
     }
 
-    // 2. Support both Bearer tokens (AQ., ya29.) and standard API keys (AIzaSy...)
-    const isBearer = finalKey.startsWith('AQ.') || finalKey.startsWith('ya29.');
-
-    const url = isBearer
-      ? 'https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent'
-      : `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${encodeURIComponent(finalKey)}`;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=${encodeURIComponent(finalKey)}`;
 
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
+      'x-goog-api-key': finalKey,
     };
-
-    if (isBearer) {
-      headers['Authorization'] = `Bearer ${finalKey}`;
-    }
 
     const systemPrompt = `You are an elite Senior Humanitarian Grant Director representing ${realOrgName} (${letterhead.regNumber}).
 You are writing a comprehensive, highly professional grant proposal for:
@@ -402,11 +393,6 @@ STRICT GUIDELINES:
     });
 
     if (!res.ok) {
-      if (res.status === 401 || res.status === 403) {
-        throw new Error(
-          'Gemini token is unauthorized or expired. If using a temporary OAuth token, please replace it with a permanent free Gemini API key from https://aistudio.google.com/app/apikey'
-        );
-      }
       const errorData = await res.json().catch(() => ({}));
       const msg = errorData.error?.message || `HTTP ${res.status} Error from Google Gemini`;
       throw new Error(msg);
@@ -758,14 +744,14 @@ INSTRUCTIONS:
             </div>
 
             <p className="text-xs text-on-surface-variant leading-relaxed">
-              Enter your Gemini API key (starts with <code className="font-mono bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded">AIzaSy...</code>) or Bearer token. It will be safely saved in your browser:
+              Enter your Gemini API key or token. It will be safely stored in your browser session:
             </p>
 
             <input
               type="password"
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
-              placeholder="AIzaSy... or OAuth token"
+              placeholder="AQ... or AIzaSy..."
               className="w-full p-3 rounded-xl border border-outline-variant bg-surface-container-low text-xs font-mono text-on-surface dark:text-white focus:outline-none focus:border-primary"
             />
 
@@ -776,12 +762,14 @@ INSTRUCTIONS:
                 rel="noreferrer"
                 className="text-[11px] text-primary hover:underline font-semibold"
               >
-                Get Free Permanent API Key &rarr;
+                Google AI Studio Keys &rarr;
               </a>
               <button
                 type="button"
                 onClick={() => {
-                  localStorage.setItem('gemini_api_key_custom', apiKey.trim());
+                  const cleaned = apiKey.trim().replace(/[,; ]+$/, '');
+                  setApiKey(cleaned);
+                  localStorage.setItem('gemini_api_key_custom', cleaned);
                   setShowKeyModal(false);
                   onNotify('API key saved.');
                 }}
