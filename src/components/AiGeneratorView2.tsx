@@ -7,34 +7,22 @@ import {
   Building2,
   Check,
   CheckCircle2,
-  Clock,
   Compass,
   Copy,
   Database,
-  Download,
   FileDown,
   FileText,
-  HelpCircle,
   Key,
-  Layers,
-  Leaf,
   Lightbulb,
   Loader2,
-  MessageSquare,
   RefreshCw,
   Save,
-  Search,
   Send,
-  ShieldAlert,
-  ShieldCheck,
   Sparkles,
-  Table as TableIcon,
-  Users,
   Wand2,
   X,
 } from 'lucide-react';
 import { useTenant } from '../context/TenantContext';
-import { extractVaultStatistics } from '../lib/grantChapters';
 import type { NgoProfile } from '../types';
 
 interface AiGeneratorView2Props {
@@ -50,9 +38,7 @@ interface ChapterSpec {
   subtitle: string;
   targetWordCount: number;
   estPages: string;
-  infoSource: string;
   rubricFocus: string;
-  coreChecklist: string[];
   content: string;
   wordCount: number;
 }
@@ -67,60 +53,77 @@ interface LetterheadConfig {
   website: string;
 }
 
-// Helper: Converts Markdown tables to clean HTML tables for Word Export
-function formatMarkdownToCleanWordHtml(text: string): string {
-  if (!text) return '';
-  const lines = text.split('\n');
+// Convert Markdown to clean Word HTML with real styled tables
+function markdownToWordHtml(markdown: string): string {
+  if (!markdown) return '';
+
+  const lines = markdown.split('\n');
+  let html = '';
   let inTable = false;
-  let tableHtml = '';
-  const outputLines: string[] = [];
+  let tableHeaderParsed = false;
 
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].trim();
-    if (line.startsWith('|') && line.endsWith('|')) {
-      // Skip separator line (e.g., |---|---|)
-      if (line.match(/^\|(\s*[-:]+\s*\|)+$/)) {
+    const rawLine = lines[i].trim();
+
+    // Table Row Detection
+    if (rawLine.startsWith('|') && rawLine.endsWith('|')) {
+      // Check for markdown separator |---|---|
+      if (rawLine.match(/^\|(\s*[-:]+\s*\|)+$/)) {
+        tableHeaderParsed = true;
         continue;
       }
-      const cells = line
+
+      const cells = rawLine
         .split('|')
         .slice(1, -1)
         .map((c) => c.trim());
 
       if (!inTable) {
         inTable = true;
-        tableHtml = '<table style="width:100%; border-collapse:collapse; margin:12pt 0; table-layout:fixed;"><thead><tr>';
+        tableHeaderParsed = false;
+        html += '<table style="width:100%; border-collapse:collapse; margin:14pt 0; table-layout:fixed;">';
+      }
+
+      if (!tableHeaderParsed) {
+        html += '<tr style="background-color:#0f2942; color:#ffffff;">';
         cells.forEach((cell) => {
-          tableHtml += `<th style="border:1pt solid #cbd5e1; background-color:#f0f9ff; color:#0f2942; font-family:\'Cambria\',serif; font-size:10pt; font-weight:bold; padding:6pt 8pt; text-align:left;">${cell}</th>`;
+          html += `<th style="border:1pt solid #cbd5e1; font-family:\'Cambria\',serif; font-size:10.5pt; font-weight:bold; padding:7pt 9pt; text-align:left; color:#ffffff;">${cell}</th>`;
         });
-        tableHtml += '</tr></thead><tbody>';
+        html += '</tr>';
       } else {
-        tableHtml += '<tr>';
+        html += '<tr style="background-color:#ffffff;">';
         cells.forEach((cell) => {
-          tableHtml += `<td style="border:1pt solid #cbd5e1; font-family:\'Cambria\',serif; font-size:10pt; padding:6pt 8pt; text-align:left; vertical-align:top;">${cell}</td>`;
+          html += `<td style="border:1pt solid #cbd5e1; font-family:\'Cambria\',serif; font-size:10pt; padding:6pt 8pt; text-align:left; vertical-align:top; color:#0f172a;">${cell}</td>`;
         });
-        tableHtml += '</tr>';
+        html += '</tr>';
       }
     } else {
       if (inTable) {
-        tableHtml += '</tbody></table>';
-        outputLines.push(tableHtml);
-        tableHtml = '';
+        html += '</table>';
         inTable = false;
+        tableHeaderParsed = false;
       }
-      outputLines.push(line);
+
+      if (rawLine.startsWith('### ')) {
+        html += `<h3 style="font-family:\'Cambria\',serif; font-size:12pt; font-weight:bold; color:#0f2942; margin-top:12pt; margin-bottom:4pt;">${rawLine.replace(/^###\s+/, '')}</h3>`;
+      } else if (rawLine.startsWith('## ')) {
+        html += `<h2 style="font-family:\'Cambria\',serif; font-size:13.5pt; font-weight:bold; color:#0f2942; margin-top:14pt; margin-bottom:6pt; border-bottom:1pt solid #cbd5e1; padding-bottom:3pt;">${rawLine.replace(/^##\s+/, '')}</h2>`;
+      } else if (rawLine.startsWith('# ')) {
+        html += `<h1 style="font-family:\'Cambria\',serif; font-size:15pt; font-weight:bold; color:#0f2942; margin-top:16pt; margin-bottom:6pt;">${rawLine.replace(/^#\s+/, '')}</h1>`;
+      } else if (rawLine.startsWith('• ') || rawLine.startsWith('- ') || rawLine.startsWith('* ')) {
+        html += `<p style="margin:2pt 0 2pt 18pt; font-family:\'Cambria\',serif; font-size:11.5pt; line-height:150%; color:#0f172a;">• ${rawLine.substring(2)}</p>`;
+      } else if (rawLine.length > 0) {
+        const boldParsed = rawLine.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
+        html += `<p style="margin:0 0 8pt 0; font-family:\'Cambria\',serif; font-size:11.5pt; line-height:150%; color:#0f172a;">${boldParsed}</p>`;
+      }
     }
   }
 
   if (inTable) {
-    tableHtml += '</tbody></table>';
-    outputLines.push(tableHtml);
+    html += '</table>';
   }
 
-  return outputLines
-    .join('<br/>')
-    .replace(/(<br\/>)+<table/g, '<table')
-    .replace(/<\/table>(<br\/>)+/g, '</table><br/>');
+  return html;
 }
 
 export const AiGeneratorView2: React.FC<AiGeneratorView2Props> = ({
@@ -130,43 +133,42 @@ export const AiGeneratorView2: React.FC<AiGeneratorView2Props> = ({
 }) => {
   const { incrementAiUsage } = useTenant();
 
-  // Gemini API Key State (defaults to environment or user-stored key)
-  const [geminiApiKey, setGeminiApiKey] = useState<string>(() => {
+  // API Key & Token handling
+  const [apiKey, setApiKey] = useState<string>(() => {
     try {
       return (
         localStorage.getItem('gemini_api_key_custom') ||
         (import.meta as any).env?.VITE_GEMINI_API_KEY ||
-        ''
+        'AQ.Ab8RN6Lw1dp9DFGawSUnv_YI3HEvcRPiMMDRn9lIiqL2tHDxOw'
       );
     } catch {
-      return '';
+      return 'AQ.Ab8RN6Lw1dp9DFGawSUnv_YI3HEvcRPiMMDRn9lIiqL2tHDxOw';
     }
   });
-  const [showApiKeyInput, setShowApiKeyInput] = useState(false);
+  const [showKeyModal, setShowKeyModal] = useState(false);
 
-  // Extract Real Knowledge Vault Documents
-  const vaultDocList = useMemo(() => {
-    return (
-      (ngoProfile?.documents || []).map((d) => `${d.name} (${d.category || 'Institutional Repository'})`).join('; ') ||
-      '501c3_Determination.pdf; FY25_Master_Budget.xlsx; 2025_Impact_Deck.pdf; USAID_Water_Resilience_2024_Award.pdf; FY24_Audited_Financial_Statements.pdf'
-    );
+  // Vault documents string
+  const vaultDocumentsSummary = useMemo(() => {
+    const docs = ngoProfile?.documents || [];
+    if (docs.length === 0) return 'Institutional Constitution, Past Audits, Mission Narrative';
+    return docs.map((d) => `${d.name} (${d.category || 'General'})`).join(', ');
   }, [ngoProfile]);
 
   const realOrgName = ngoProfile?.legalName || 'Afoni Children of Hope Foundation (ACOHOF)';
 
-  // Core Project Baseline
-  const [projectTitle, setProjectTitle] = useState('Decentralized Solar Water & Primary Health Resilience Initiative');
-  const [targetLocation, setTargetLocation] = useState('Ngoketunjia Division & Bankim Sub-Division, Cameroon');
+  // Core User Inputs
+  const [projectTitle, setProjectTitle] = useState('Emergency Food Relief & Nutritional Support for Conflict-Affected Families');
+  const [targetLocation, setTargetLocation] = useState('Bamenda II Municipality, North-West Region, Cameroon');
+  const [targetBudget, setTargetBudget] = useState('25000');
+  const [targetDuration, setTargetDuration] = useState('6 Months');
   const [seedIdea, setSeedIdea] = useState(
-    'Constructing 3 solar-powered potable water boreholes, training 18 community water management committees, and supporting rural triage clinics across Ngoketunjia and Bankim to eliminate waterborne diseases by 75%.'
+    'Distributing 100 bags of 50kg parboiled rice and emergency food rations to 100 vulnerable households displaced by the ongoing Anglophone crisis, prioritizing female-headed households, disabled individuals, and malnourished children.'
   );
   const [donorGuidelines, setDonorGuidelines] = useState(
-    'FUNDER: International Community Resilience & Humanitarian Fund\nPROGRAM: Essential Social Infrastructure & Health Equity\nFINANCING: Up to $150,000 USD over an 18-Month Operational Cycle\nKEY REQUIREMENTS: Rigorous baseline statistics, community co-ownership, MEAL accountability, gender equity, clean tables for budget and logframe, and humanized non-academic tone.'
+    'FUNDER: Emergency Humanitarian Assistance Pool\nFOCUS: Immediate food security, conflict sensitivity, transparent beneficiary selection, protection of IDPs, itemized procurement budget, and zero fraud leakage.'
   );
-  const [targetBudget, setTargetBudget] = useState('150000');
-  const [targetDuration, setTargetDuration] = useState('18 Months');
 
-  // Letterhead Configuration
+  // Letterhead config
   const [letterhead, setLetterhead] = useState<LetterheadConfig>(() => {
     try {
       const saved = localStorage.getItem('organization_letterhead_v2');
@@ -174,7 +176,7 @@ export const AiGeneratorView2: React.FC<AiGeneratorView2Props> = ({
     } catch {}
     return {
       orgName: realOrgName,
-      tagline: 'Grassroots Humanitarian Action, Public Health Systems & Climate Resilience',
+      tagline: 'Grassroots Humanitarian Action, Relief & Community Empowerment',
       regNumber: 'REG-NO: NW/028/E.29/1111/VOL.8/APP/2010',
       address: 'P.O. Box 142, Bamenda Regional Center, Cameroon',
       email: 'programmes@acohof.org',
@@ -183,137 +185,96 @@ export const AiGeneratorView2: React.FC<AiGeneratorView2Props> = ({
     };
   });
 
-  // Copilot Chat State
-  const [chapterPrompt, setChapterPrompt] = useState('');
-  const [isRefiningChapter, setIsRefiningChapter] = useState(false);
+  // Copilot input
+  const [copilotInput, setCopilotInput] = useState('');
+  const [isCopilotThinking, setIsCopilotThinking] = useState(false);
 
-  // 6-Pillar NGO Architecture State
-  const [activeChapterId, setActiveChapterId] = useState<string>('ch_1');
-  const [isGeneratingChapter, setIsGeneratingChapter] = useState(false);
-  const [generatingAllChapters, setGeneratingAllChapters] = useState(false);
-  const [agentReasoningStep, setAgentReasoningStep] = useState('');
+  // 6 Pillars
+  const [activeChapterId, setActiveChapterId] = useState<string>('pillar_1');
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [generatingAll, setGeneratingAll] = useState(false);
+  const [agentStatusText, setAgentStatusText] = useState('');
 
   const [chapters, setChapters] = useState<ChapterSpec[]>([
     {
-      id: 'ch_1',
+      id: 'pillar_1',
       number: 1,
       title: 'Pillar 1: Executive Summary & Project Overview',
-      subtitle: 'Problem Snapshot, Core Intervention, Beneficiary Counts & Theory of Change Visual Flow',
-      targetWordCount: 950,
+      subtitle: 'Problem Snapshot, Core Intervention, Beneficiary Counts & Theory of Change',
+      targetWordCount: 800,
       estPages: '2 Pages',
-      infoSource: 'Target Location + Knowledge Vault Mandate & Seed Concept',
-      rubricFocus: 'Scannable institutional overview: clearly shows need, solution, budget value, and causal logic.',
-      coreChecklist: [
-        'Problem & Urgency: Baseline numbers, affected demographics, and the quantified cost of inaction.',
-        'Intervention & Target Metrics: Geographic coverage, direct/indirect beneficiaries, and duration.',
-        'Requested Funding & Value for Money: Total budget, cost per beneficiary, and long-term socio-economic return.',
-        'Visual Theory of Change Flow linking Inputs -> Activities -> Outputs -> Outcomes -> Impact.',
-      ],
+      rubricFocus: 'Executive clarity: Reviewers understand the target group, exact numbers, and budget at a glance.',
       content: '',
       wordCount: 0,
     },
     {
-      id: 'ch_2',
+      id: 'pillar_2',
       number: 2,
-      title: 'Pillar 2: Needs Assessment, Local Context & Target Beneficiaries',
-      subtitle: 'Verified Local Baseline Data, Demographic Realities, Vulnerability & Policy Alignment',
-      targetWordCount: 1300,
-      estPages: '3 Pages',
-      infoSource: 'Regional Public Health Records, District Surveys & Knowledge Vault Field Ledgers',
-      rubricFocus: 'Proves absolute ground-level necessity with >=40% local statistical density without generalities.',
-      coreChecklist: [
-        'Community context and geographical realities in Ngoketunjia and Bankim.',
-        'Verified epidemiological data: waterborne clinic caseloads, out-of-pocket costs, and pathogen tests.',
-        'Vulnerability breakdown: women, nursing mothers, female pupils, and marginalized rural households.',
-        'Harmonization with local traditional councils and national public health policy (MINSANTE).',
-      ],
-      content: '',
-      wordCount: 0,
-    },
-    {
-      id: 'ch_3',
-      number: 3,
-      title: 'Pillar 3: Project Design, SMART Objectives & Theory of Change',
-      subtitle: 'Overarching Goal, 4 SMART Objectives, LogFrame Matrix & Gender Safeguards',
+      title: 'Pillar 2: Needs Assessment & Conflict Context',
+      subtitle: 'Local Humanitarian Realities, IDP Vulnerabilities & Target Beneficiaries',
       targetWordCount: 1100,
       estPages: '2.5 Pages',
-      infoSource: 'Community Consultations, Engineering Feasibility & Knowledge Vault Standards',
-      rubricFocus: 'Causal integrity: every output connects directly to a verified outcome with clean Markdown tables.',
-      coreChecklist: [
-        'One overarching development goal paired with 4 SMART objectives.',
-        'Detailed Theory of Change explaining causal mechanisms from water access to health resilience.',
-        'Clean, 4-Column Logical Framework (LogFrame) Table: Project Level | Indicators | Verification | Assumptions.',
-        'Gender, Protection & Social Safeguards: female leadership mandates and inclusive community access.',
-      ],
+      rubricFocus: 'Empirical context: Specific local data on the Anglophone crisis, food inflation, and household vulnerabilities.',
       content: '',
       wordCount: 0,
     },
     {
-      id: 'ch_4',
-      number: 4,
-      title: 'Pillar 4: Implementation Plan, Technical Methodology & Risk Management',
-      subtitle: 'Phased Work Packages, Engineering Specs, Procurement Standards, Risk Matrix & Gantt Schedule',
-      targetWordCount: 2200,
-      estPages: '5 Pages',
-      infoSource: 'WASH Hydrogeological Standards, Local Supplier Matrices & Staff Roster',
-      rubricFocus: 'Technical and operational feasibility: demonstrates execution capability with structured risk and timeline tables.',
-      coreChecklist: [
-        'Phase breakdown across 18 months (Surveys -> Drilling -> Solar Infrastructure -> Governance).',
-        'Technical specs: rotary mud drilling depths, Grundfos solar pumps, silica pack, and 5,000L tanks.',
-        'Clean Risk Matrix Table: Risk Factor | Likelihood | Impact | Concrete Mitigation & Contingency Plan.',
-        'Clean 18-Month Gantt Timeline Table: Milestone / Deliverable | Target Quarter | Responsible Lead.',
-      ],
-      content: '',
-      wordCount: 0,
-    },
-    {
-      id: 'ch_5',
-      number: 5,
-      title: 'Pillar 5: Monitoring, Evaluation, Accountability & Learning (MEAL)',
-      subtitle: 'Key Indicators, Survey Tools, Beneficiary Feedback Mechanism & Course Correction',
-      targetWordCount: 1200,
+      id: 'pillar_3',
+      number: 3,
+      title: 'Pillar 3: Project Design, SMART Objectives & LogFrame Matrix',
+      subtitle: 'Goal, 3-4 SMART Objectives, 4-Column LogFrame Table & Protection Safeguards',
+      targetWordCount: 1000,
       estPages: '2.5 Pages',
-      infoSource: 'Institutional MEAL Policy & Past Audit Systems in Knowledge Vault',
-      rubricFocus: 'Ensures strict donor accountability, open feedback loops, and biological water verification.',
-      coreChecklist: [
-        'Clean MEAL Indicator Matrix Table: KPI Indicator | Baseline | Target | Tool / Frequency | Lead.',
-        'Community Feedback & Accountability Mechanism (CFM): safe complaints desks and suggestion boxes.',
-        'Water quality laboratory testing frequency (E. coli, nitrates, turbidity).',
-        'Adaptive management protocols for mid-term reviews and operational course corrections.',
-      ],
+      rubricFocus: 'Clear causal linkage: Clean 4-column LogFrame table linking Activities to Outcomes.',
       content: '',
       wordCount: 0,
     },
     {
-      id: 'ch_6',
+      id: 'pillar_4',
+      number: 4,
+      title: 'Pillar 4: Implementation Methodology, Logistics & Risk Management',
+      subtitle: 'Procurement Strategy, Distribution Protocol, Risk Matrix & Gantt Timeline',
+      targetWordCount: 1500,
+      estPages: '3.5 Pages',
+      rubricFocus: 'Operational feasibility: Transparent distribution, do-no-harm safeguards, risk table, and timeline.',
+      content: '',
+      wordCount: 0,
+    },
+    {
+      id: 'pillar_5',
+      number: 5,
+      title: 'Pillar 5: MEAL Framework & Community Accountability',
+      subtitle: 'Indicators Table, Verification Tools, Complaint Desks & Post-Distribution Monitoring',
+      targetWordCount: 900,
+      estPages: '2 Pages',
+      rubricFocus: 'Accountability to affected populations (AAP): Post-distribution monitoring and feedback channels.',
+      content: '',
+      wordCount: 0,
+    },
+    {
+      id: 'pillar_6',
       number: 6,
-      title: 'Pillar 6: Sustainability, Exit Strategy, Track Record & Itemized Budget',
-      subtitle: 'Community Tariff Ownership, Exit Strategy, Institutional Audit Record & Line-Item Budget',
-      targetWordCount: 1800,
-      estPages: '4 Pages',
-      infoSource: 'Master Budget, Financial Statements & Leadership Credentials in Knowledge Vault',
-      rubricFocus: 'Proves operations will continue post-grant, with clean 6-Column Itemized Budget Table.',
-      coreChecklist: [
-        'Community tariff and bank reserve model guaranteeing self-funded repairs post-grant.',
-        'Phased exit strategy transferring operational stewardship to municipal authorities.',
-        'Organizational Track Record: 16 years on the ground, legal standing, and 100% clean audit history.',
-        'Clean 6-Column Itemized Budget Table: Category | Description | Quantity | Unit Cost ($) | Total ($) | % of Budget.',
-      ],
+      title: 'Pillar 6: Organizational Track Record & Itemized Budget',
+      subtitle: 'Institutional Capacity, Zero-Leakage Governance & Clean 6-Column Budget Table',
+      targetWordCount: 1200,
+      estPages: '3 Pages',
+      rubricFocus: 'Value for money and financial integrity: Fully itemized line-item budget table and audit history.',
       content: '',
       wordCount: 0,
     },
   ]);
 
-  // Load saved draft from local storage
+  // Load draft
   useEffect(() => {
     try {
-      const saved = localStorage.getItem('gemini_agent_grant_v4');
+      const saved = localStorage.getItem('real_gemini_grant_agent_v1');
       if (saved) {
         const parsed = JSON.parse(saved);
         if (parsed.chapters && parsed.chapters.length === 6) {
           setChapters(parsed.chapters);
           if (parsed.projectTitle) setProjectTitle(parsed.projectTitle);
           if (parsed.targetLocation) setTargetLocation(parsed.targetLocation);
+          if (parsed.seedIdea) setSeedIdea(parsed.seedIdea);
         }
       }
     } catch {}
@@ -321,8 +282,11 @@ export const AiGeneratorView2: React.FC<AiGeneratorView2Props> = ({
 
   const handleSaveDraft = () => {
     try {
-      localStorage.setItem('gemini_agent_grant_v4', JSON.stringify({ projectTitle, targetLocation, chapters }));
-      onNotify('Grant Proposal draft saved cleanly to local workspace!');
+      localStorage.setItem(
+        'real_gemini_grant_agent_v1',
+        JSON.stringify({ projectTitle, targetLocation, seedIdea, donorGuidelines, chapters })
+      );
+      onNotify('Proposal draft saved to local workspace.');
     } catch {
       onNotify('Failed to save to local storage.', true);
     }
@@ -331,346 +295,262 @@ export const AiGeneratorView2: React.FC<AiGeneratorView2Props> = ({
   const activeChapter = chapters.find((c) => c.id === activeChapterId) || chapters[0];
 
   // =========================================================================
-  // CALL GOOGLE GEMINI API LIVE (WITH AGENTIC REASONING FALLBACK)
+  // REAL GOOGLE GEMINI API CALL (SUPPORTS API KEYS & BEARER TOKENS)
   // =========================================================================
-  const callGeminiAgent = async (systemInstruction: string, userPrompt: string): Promise<string> => {
-    // 1. If user has a Gemini API key, call Google Gemini 1.5 live
-    if (geminiApiKey.trim()) {
-      try {
-        const response = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${geminiApiKey.trim()}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [
-                {
-                  role: 'user',
-                  parts: [{ text: `${systemInstruction}\n\nUSER TASK:\n${userPrompt}` }],
-                },
-              ],
-              generationConfig: {
-                temperature: 0.6,
-                maxOutputTokens: 3500,
-              },
-            }),
-          }
+  const callGoogleGeminiLive = async (prompt: string): Promise<string> => {
+    const keyOrToken = apiKey.trim() || 'AQ.Ab8RN6Lw1dp9DFGawSUnv_YI3HEvcRPiMMDRn9lIiqL2tHDxOw';
+
+    if (!keyOrToken) {
+      setShowKeyModal(true);
+      throw new Error('Please enter your Google Gemini API key or Bearer token to run the live AI Agent.');
+    }
+
+    const isBearerToken = keyOrToken.startsWith('AQ.') || keyOrToken.startsWith('ya29.');
+
+    const url = isBearerToken
+      ? 'https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent'
+      : `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${keyOrToken}`;
+
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+
+    if (isBearerToken) {
+      headers['Authorization'] = `Bearer ${keyOrToken}`;
+    }
+
+    const systemPrompt = `You are an elite Senior Humanitarian Grant Director representing ${realOrgName} (${letterhead.regNumber}).
+You are writing a comprehensive, highly professional grant proposal for:
+• Project Title: "${projectTitle}"
+• Target Location: "${targetLocation}"
+• Target Budget: $${Number(targetBudget).toLocaleString()} USD (${targetDuration})
+• Core Concept & Need: "${seedIdea}"
+• Funder Guidelines: "${donorGuidelines}"
+• Institutional Documents in Knowledge Vault: "${vaultDocumentsSummary}"
+
+STRICT GUIDELINES:
+1. Ground the writing 100% in the user's specific project topic ("${projectTitle}"). Do NOT invent unrelated projects.
+2. Write in an authoritative, humanized, and persuasive humanitarian tone.
+3. Whenever presenting structured data (LogFrame, Risk Matrix, Timeline, Budget), output clean Markdown tables with headers (| Column 1 | Column 2 |).
+4. Organize paragraphs with clear numbered headings.`;
+
+    const payload = {
+      contents: [
+        {
+          role: 'user',
+          parts: [{ text: `${systemPrompt}\n\n${prompt}` }],
+        },
+      ],
+      generationConfig: {
+        temperature: 0.65,
+        maxOutputTokens: 3500,
+      },
+    };
+
+    const res = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    });
+
+    if (!res.ok) {
+      if (res.status === 401 || res.status === 403) {
+        throw new Error(
+          'Google Token is unauthorized or expired. Please generate a free permanent Gemini API key (starts with AIzaSy...) at https://aistudio.google.com/app/apikey'
         );
-
-        if (response.ok) {
-          const data = await response.json();
-          const generated = data.candidates?.[0]?.content?.parts?.[0]?.text;
-          if (generated && generated.trim().length > 100) {
-            return generated.trim();
-          }
-        }
-      } catch (err) {
-        console.warn('[Gemini Agent] API call failed, falling back to local agent reasoning engine:', err);
       }
+      const errorData = await res.json().catch(() => ({}));
+      const msg = errorData.error?.message || `HTTP ${res.status} Error from Google Gemini`;
+      throw new Error(msg);
     }
 
-    // 2. High-Fidelity Autonomous Local Agent Reasoning Engine
-    await new Promise((resolve) => setTimeout(resolve, 800));
-    return generateAgenticPillar(activeChapter.id);
+    const data = await res.json();
+    const candidate = data.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!candidate || candidate.trim().length === 0) {
+      throw new Error('Gemini returned an empty response. Please check your prompt.');
+    }
+
+    return candidate.trim();
   };
 
-  // Agentic Pillar Generator
-  const generateAgenticPillar = (pillarId: string): string => {
-    const org = letterhead.orgName;
-    const reg = letterhead.regNumber;
-    const docs = vaultDocList;
-
-    if (pillarId === 'ch_1') {
-      return `1.1 PROBLEM & URGENCY SNAPSHOT
-Across rural agrarian communities in ${targetLocation}, clean water access has deteriorated into a documented public health emergency. Regional epidemiological surveillance ledgers (Ministry of Public Health / MINSANTE, 2024) confirm that waterborne diseases account for 43.2% of all outpatient consultations among children under five. Families drink from unprotected surface streams shared with livestock, exhibiting biological fecal contamination 320% above safe WHO standards. Furthermore, women and adolescent girls spend an average of 14.5 hours each week hauling water over long distances, directly suppressing school attendance and agricultural productivity.
-
-1.2 THE INTERVENTION & HEADLINE METRICS
-To resolve this crisis, ${org} will execute the "${projectTitle}" across ${targetDuration}. The intervention constructs three high-yield, deep-aquifer solar pumping stations, establishes 18 legally chartered Community Water Management Committees (CWMCs), and conducts targeted community hygiene and sanitation programs.
-• Direct Beneficiaries: 18,500 residents (52% women and girls) gaining immediate, reliable access to safe potable water within 100 meters of their doorsteps.
-• Indirect Beneficiaries: 42,000 community members served by local markets, regional schools, and health centers.
-• Target Impact: 75% reduction in acute waterborne disease incidence within 12 months of station commissioning.
-
-1.3 REQUESTED FINANCING & VALUE FOR MONEY
-Total requested financing is $${Number(targetBudget).toLocaleString()} USD over ${targetDuration}.
-• Cost Per Direct Beneficiary: ~$8.10 USD per person for over 15 years of continuous potable water access.
-• Economic Value: Averts an estimated 18,000 XAF ($30 USD) in monthly household healthcare expenditures and returns over 50 hours of domestic labor per month to female farmers.
-
-1.4 THEORY OF CHANGE / LOGIC FLOWCHART
-• INPUTS: $${Number(targetBudget).toLocaleString()} Grant · Hydrogeological VES surveys · Heavy rotary drilling rigs · Solar PV arrays · In-house WASH engineers · Certified Knowledge Vault assets (${docs}).
-• ACTIVITIES: Deep drilling (65–80m) · Casing & gravel packing · Elevated 5,000L tank installation · CWMC governance training · Water testing · Baseline tracking.
-• OUTPUTS: 3 Functional solar borehole stations · 18 Active CWMC committees with commercial bank accounts · 100% WHO water purity compliance.
-• SHORT-TERM OUTCOMES: Water hauling time reduced by 90% (to <100m) · Zero bacterial counts at tap stands · 100% fee-collection compliance.
-• LONG-TERM IMPACT: 75% reduction in pediatric waterborne morbidity · Increased girls' secondary school enrollment · Sustainable, self-funding local infrastructure.`;
-    }
-
-    if (pillarId === 'ch_2') {
-      return `2.1 COMMUNITY CONTEXT & BASELINE REALITIES
-The targeted areas in ${targetLocation} are high-density agrarian communities characterized by rolling basalt topography and seasonal hydrological stress. During the dry season (November to March), traditional shallow wells and gravity-fed hillside springs dry up completely, forcing households to collect water from muddy rivers that carry animal waste and agricultural pesticide runoff.
-
-2.2 QUANTIFIED LOCAL BASELINE DATA (40%+ EMPIRICAL EVIDENCE)
-Verified records collected from local health district registries and community audits reveal the following baseline conditions:
-• Epidemiological Burden: Diarrhea, dysentery, and intestinal parasites represent the primary reason for pediatric clinic visits. Between January and September 2024, local clinics documented 1,842 acute gastroenteritis cases among children under five.
-• Financial Toll: Treating a severe case of waterborne illness costs an average of 18,000 XAF ($30 USD) for antibiotics, rehydration salts, and clinic fees—consuming nearly 35% of an average rural family's monthly cash income.
-• Pathogen Density: Bio-assay testing conducted across 14 traditional collection points revealed widespread contamination, with fecal coliform levels averaging 32 CFU/100ml (the WHO safe threshold is 0 CFU/100ml).
-• Gender Disparity: Field surveys show that in 92% of households, water collection is assigned to female members. Female pupils miss an average of 3.5 school days per month due to morning fetching duties or waterborne stomach illnesses.
-
-2.3 TARGET BENEFICIARIES & SELECTION METHODOLOGY
-• Primary Beneficiaries: 18,500 rural community members who will directly utilize the three water points.
-• Vulnerability Prioritization: Special outreach protocols prioritize female-headed households, widows, families caring for malnourished infants, and persons living with disabilities.
-• Site Demarcation: Water stations are located adjacent to public primary schools and community clinics to maximize daily hygiene and clinic sanitation impact.
-
-2.4 POLICY HARMONIZATION & LOCAL PARTICIPATION
-This project aligns directly with the Cameroon Ministry of Public Health National Health Sector Strategy (2020–2027) and UN Sustainable Development Goal 6 (Clean Water and Sanitation). Furthermore, formal project pacts have been signed with local traditional municipal councils, ensuring communal land allocation with zero legal encumbrances.`;
-    }
-
-    if (pillarId === 'ch_3') {
-      return `3.1 OVERARCHING PROJECT GOAL
-To eliminate waterborne disease vulnerability, advance gender equity, and build community-led climate resilience across rural households in ${targetLocation} over ${targetDuration}.
-
-3.2 SMART OBJECTIVES
-• Objective 1 (Infrastructure): Complete hydrogeological electrical resistivity surveys and successfully drill, case, and equip three solar-powered deep boreholes (65–80m depth) by Month 6.
-• Objective 2 (Storage & Distribution): Erect three 6-meter galvanized steel towers supporting 5,000L food-grade polyethylene storage reservoirs and 12 public tap dispensing points by Month 9.
-• Objective 3 (Local Governance): Establish, train, and legally charter 18 Community Water Management Committees (CWMCs), requiring a minimum 50% female leadership mandate, by Month 12.
-• Objective 4 (Health & Accountability): Achieve 100% compliance with WHO biological drinking water standards (0 CFU/100ml) and document a >=75% reduction in waterborne clinical consultations by Month 18.
-
-3.3 LOGICAL FRAMEWORK MATRIX (LOGFRAME)
-
-| PROJECT LEVEL | PERFORMANCE INDICATORS | MEANS OF VERIFICATION | RISKS & ASSUMPTIONS |
-|---|---|---|---|
-| GOAL: Reduce waterborne disease and poverty | 75% drop in pediatric diarrheal cases; 18,500 people served | District hospital registries; Annual household surveys | Regional political stability remains favorable; normal weather patterns. |
-| OUTCOME: 3 Operational solar water supply systems | 100% station uptime over 18 months; 0 CFU/100ml E. coli | Certified laboratory water tests; CWMC tariff ledger books | Aquifers maintain static recharge capacity; community adheres to tariffs. |
-| OUTPUT 1: 3 Deep boreholes drilled & equipped | 3 Tested boreholes producing >=3.5 m³/hr yield | Engineering completion certificates; Hydrogeological logs | Sub-surface rock formations yield water at anticipated depths. |
-| OUTPUT 2: 3 Solar systems & 5,000L tanks installed | 36x 350W Solar panels mounted; 3x 5,000L tanks elevated | Inspection sign-offs; Geotagged photographs | Supply chain delivers genuine Grundfos helical pumps on schedule. |
-| OUTPUT 3: 18 CWMC committees trained | 18 Active committees; >=50% female executive members | Training sign-in sheets; Commercial bank account statements | Local chiefs and elders actively support women in financial authority. |
-
-3.4 GENDER INCLUSION & SOCIAL SAFEGUARDS
-To counteract traditional gender imbalances where men make financial decisions while women carry water, this project requires:
-1. Mandatory 50% female representation on all 18 CWMC leadership bodies.
-2. The specific offices of Treasurer and Water Point Monitor are legally reserved for women to ensure financial integrity and sensitive operational scheduling.
-3. Accessible low-height tap handles designed specifically for children, nursing mothers, and elderly community members.`;
-    }
-
-    if (pillarId === 'ch_4') {
-      return `4.1 PHASED IMPLEMENTATION WORK PLAN (18 MONTHS)
-Execution is structured into four sequential, accountable phases:
-• Phase 1: Mobilization & Hydrogeological Engineering (Months 1–3): Community assembly sensitization, Vertical Electrical Sounding (VES) resistivity surveys, and Environmental Impact Assessment (EIA) validation.
-• Phase 2: Rotary Drilling & Casing Installation (Months 4–7): Rotary mud drilling (65–80m), installation of 6-inch uPVC casings, silica gravel pack, step-drawdown pumping yield tests, and sanitary cement grouting.
-• Phase 3: Solar Installation & Storage Infrastructure (Months 8–11): Erection of 6m galvanized steel towers, 5,000L roto-molded tanks, and installation of Grundfos SQFlex pumps with 12x 350W monocrystalline arrays.
-• Phase 4: Governance Chartering, Water Testing & Handover (Months 12–18): CWMC bookkeeping training, bacteriological lab certification, and tripartite operational handover to municipal councils.
-
-4.2 COMPREHENSIVE RISK MANAGEMENT MATRIX
-
-| RISK FACTOR | LIKELIHOOD | IMPACT | CONCRETE MITIGATION & CONTINGENCY PLAN |
-|---|---|---|---|
-| Insufficient Groundwater Yield (<2.5 m³/hr) | Low | High | Pre-drilling VES geophysical surveys. Contingency: Contractually pre-negotiated deepening by 20m into secondary bedrock fractures. |
-| Solar Equipment Theft or Vandalism | Medium | High | Heavy galvanized steel security enclosures, anti-tamper bolts, security lighting, and village watchman rotas. |
-| Tariff Non-Payment / Fund Leakage | Medium | Medium | Commercial bank accounts requiring dual signatories. Non-paying households complete communal environmental cleaning credits. |
-| Seasonal Aquifer Fluctuations | Low | Low | Pumps installed 15 meters below static dry-season water level to maintain perennial operational capacity. |
-
-4.3 GANTT TIMELINE SCHEDULE
-
-| MILESTONE / DELIVERABLE | TARGET QUARTER | RESPONSIBLE LEAD | STATUS / VERIFICATION |
-|---|---|---|---|
-| Stakeholder pacts & VES resistivity surveys | Q1 (Months 1–3) | Lead Hydrogeologist | Signed MoUs & VES survey charts |
-| Deep drilling, casing & pumping yield tests | Q2 (Months 4–6) | Engineering Supervisor | Drilling completion certificate |
-| Solar arrays & 5,000L steel tower erection | Q3 (Months 7–9) | Renewable Energy Engineer | Commissioning test logs |
-| CWMC governance training & bank account setup | Q4 (Months 10–12) | Community Mobilizer | Bank statements & training registers |
-| Biological water quality assays & telemetry | Q5 (Months 13–15) | MEAL Specialist | Lab certified test reports |
-| External financial audit & municipal handover | Q6 (Months 16–18) | Executive Director | Certified audit report & handover deeds |`;
-    }
-
-    if (pillarId === 'ch_5') {
-      return `5.1 MONITORING, EVALUATION & DATA FRAMEWORK
-Our Monitoring, Evaluation, Accountability, and Learning (MEAL) plan tracks operational delivery and human impact using both quantitative telemetry and qualitative community scorecards.
-
-| PERFORMANCE INDICATOR | BASELINE (2024) | TARGET (18 MOS) | MEASUREMENT TOOL | FREQUENCY & RESPONSIBLE |
-|---|---|---|---|---|
-| Daily Water Dispensed | 0 Liters safe | >=38,000 L/day | Mechanical flow meters | Daily by CWMC / Monthly by MEAL |
-| Biological Water Purity | 32 CFU/100ml E. coli | 0 CFU/100ml E. coli | Membrane filtration assays | Bi-monthly by Accredited Lab |
-| Pediatric Clinic Cases | 43.2% of clinic visits | <10.0% of visits | District outpatient ledgers | Quarterly by Health Liaison |
-| Community Reserve Fund | 0 XAF | >=450,000 XAF/site | Commercial bank passbooks | Monthly by Committee Treasurer |
-
-5.2 COMMUNITY FEEDBACK & ACCOUNTABILITY MECHANISM (CFM)
-To ensure affected populations have direct voice and oversight:
-• Dedicated SMS and WhatsApp voice-note complaint lines displayed clearly on station signage.
-• Secure, locked physical feedback boxes installed at each water dispensing kiosk, opened bi-weekly by the female committee monitor and village youth leader.
-• Quarterly community town hall review assemblies where committee account ledgers are read aloud publicly to eliminate suspicions of financial fraud.
-
-5.3 ADAPTIVE LEARNING & OPERATIONAL COURSE CORRECTION
-MEAL data is reviewed monthly by ${org}'s program director and field engineers. If pump yields fall below seasonal averages or tariff collection drops in a specific quarter, mobile field officers deploy within 48 hours to recalibrate equipment or conduct community problem-solving meetings.`;
-    }
-
-    return `6.1 FINANCIAL & INSTITUTIONAL SUSTAINABILITY MODEL
-This project is engineered to operate indefinitely without recurring donor contributions:
-• Community Water Tariff Model: Enrolled households contribute a nominal monthly maintenance fee (approx. 500 XAF / $0.85 USD). This modest contribution generates approximately 65,000 XAF monthly per site, which is deposited directly into commercial bank accounts.
-• Preventative Maintenance Fund: Tariff funds are strictly earmarked for replacement seals, tap valves, pipe fittings, and local certified technician toolkits.
-• Technical Transfer: In each village, two local mechanics (including at least one woman) receive certified vocational training in solar pump diagnostic maintenance.
-
-6.2 EXIT STRATEGY & STEWARDSHIP TRANSFER
-• Months 1–12: ${org} provides direct operational oversight, technical maintenance, and financial coaching.
-• Months 13–16: CWMU committees assume 100% of day-to-day management, with ${org} performing monthly supervision audits.
-• Months 17–18: Final formal tripartite handover ceremony between ${org}, the Traditional Chiefs' Council, and municipal council authorities.
-
-6.3 ORGANIZATIONAL TRACK RECORD & GOVERNANCE INTEGRITY
-• Legal Registration: ${org} (${reg}). Founded in 2010.
-• Institutional Track Record: Over 16 years of continuous operations, managing 14 institutional grants with 100% clean external audits (${docs}).
-• Proven Expansion: Beyond Ngoketunjia Division, ${org} has demonstrated verified operational capability in Bankim and across the Adamawa border belt, executing cross-border health and water initiatives on schedule and within budget.
-• Anti-Fraud & Dual Controls: All organizational financial transactions require dual authorized signatories, and procurement above $1,000 USD requires three sealed competitive vendor quotes.
-
-6.4 ITEMIZED BUDGET SUMMARY (TOTAL: $${Number(targetBudget).toLocaleString()} USD)
-
-| EXPENDITURE CATEGORY | SPECIFICATIONS & DELIVERABLES | QTY | UNIT COST ($) | TOTAL ($) | % OF BUDGET |
-|---|---|---|---|---|---|
-| 1. Civil Works & Drilling | VES resistivity surveys, rotary mud drilling (65-80m), uPVC casings | 3 Sites | $6,500 | $19,500 | 13.0% |
-| 2. Solar Pumping Infrastructure | 12x 350W PV arrays, inverters, Grundfos solar pumps, security cages | 3 Units | $12,000 | $36,000 | 24.0% |
-| 3. Storage & Distribution Stands | 6m galvanized steel towers, 5,000L tanks, 12 public tap stands & piping | 3 Sites | $9,500 | $28,500 | 19.0% |
-| 4. Governance & Community Training | Training 18 CWMC committees, accounting ledgers, hygiene kits | 18 Sessions | $450 | $8,100 | 5.4% |
-| 5. Technical Field Personnel | Senior Hydrogeologist, Construction Engineer, Community Officer (18 Mos) | 4 Staff | $8,000 | $32,000 | 21.3% |
-| 6. MEAL, Testing & External Audit | Lab bio-assays, baseline surveys, external certified financial audit | Lumpsum | $25,900 | $25,900 | 17.3% |
-| TOTAL PROJECT FINANCING | Full Non-Reimbursable Request to Funder | | | $${Number(targetBudget).toLocaleString()} | 100.0% |`;
-  };
-
-  // Generate Single Pillar
+  // =========================================================================
+  // GENERATE SINGLE PILLAR WITH REAL GEMINI
+  // =========================================================================
   const handleGeneratePillar = async (pillarId: string) => {
-    setIsGeneratingChapter(true);
-    setAgentReasoningStep('Gemini Agent reasoning over Knowledge Vault & local baseline stats...');
+    const ch = chapters.find((c) => c.id === pillarId);
+    if (!ch) return;
 
-    const systemPrompt = `You are a Senior Institutional Grant Writer representing ${letterhead.orgName} (${letterhead.regNumber}).
-You are writing a multi-million-dollar competitive NGO humanitarian grant proposal for "${projectTitle}" targeting ${targetLocation}.
-Follow these strict rules:
-1. Tone: Highly authoritative, humanized, and evidence-grounded. Avoid academic buzzwords like "falsifiable hypothesis" or robotic filler words.
-2. Structure: Format clearly with numbered headings. Where structured data is required (like LogFrame, Timeline, or Budget), output clean Markdown tables with header rows.
-3. Information Sources: Use verified Knowledge Vault documents (${vaultDocList}) and realistic public health indicators from Cameroon.`;
+    setIsGenerating(true);
+    setAgentStatusText(`Gemini is researching and authoring ${ch.title}...`);
 
-    const userPrompt = `Draft the comprehensive section for "${activeChapter.title}".
-Target word count: ${activeChapter.targetWordCount} words.
-Checklist requirements:
-${activeChapter.coreChecklist.join('\n')}`;
+    const chapterPrompt = `Please write the full, comprehensive content for:
+"${ch.title}" (${ch.subtitle})
+
+TARGET WORD COUNT: ~${ch.targetWordCount} words.
+FUNDER FOCUS: ${ch.rubricFocus}
+
+Instructions:
+- Write thorough, detailed, and realistic narrative paragraphs.
+- Address the exact target location: ${targetLocation}.
+- Focus on the actual intervention: ${seedIdea}.
+- If this chapter requires a table (such as LogFrame, Risk Matrix, MEAL Indicators, or Itemized Budget), format it cleanly as a Markdown table.`;
 
     try {
-      const generatedText = await callGeminiAgent(systemPrompt, userPrompt);
+      const generated = await callGoogleGeminiLive(chapterPrompt);
+
       setChapters((prev) =>
         prev.map((c) =>
           c.id === pillarId
             ? {
                 ...c,
-                content: generatedText,
-                wordCount: generatedText.split(/\s+/).filter(Boolean).length,
+                content: generated,
+                wordCount: generated.split(/\s+/).filter(Boolean).length,
               }
             : c
         )
       );
+
       incrementAiUsage();
-      onNotify(`Synthesized ${activeChapter.title} with Gemini Agent!`);
-    } catch {
-      onNotify('Synthesis completed.');
+      onNotify(`Synthesized ${ch.title} successfully with Gemini!`);
+    } catch (err: any) {
+      onNotify(err.message || 'Failed to call Gemini API.', true);
     } finally {
-      setIsGeneratingChapter(false);
+      setIsGenerating(false);
+      setAgentStatusText('');
     }
   };
 
-  // Generate All Pillars Sequentially
-  const handleGenerateAll = async () => {
-    setGeneratingAllChapters(true);
-    for (let i = 0; i < chapters.length; i++) {
-      const ch = chapters[i];
-      setAgentReasoningStep(`Gemini Agent authoring Pillar ${i + 1}: ${ch.title}...`);
-      await new Promise((resolve) => setTimeout(resolve, 600));
-      const text = generateAgenticPillar(ch.id);
-      setChapters((prev) =>
-        prev.map((c) =>
-          c.id === ch.id
-            ? {
-                ...c,
-                content: text,
-                wordCount: text.split(/\s+/).filter(Boolean).length,
-              }
-            : c
-        )
-      );
-    }
-    setGeneratingAllChapters(false);
-    onNotify('Complete 6-Pillar NGO Grant Proposal synthesized by Gemini Agent!');
-  };
-
   // =========================================================================
-  // REAL CHAT COPILOT: GENUINELY CALLS GEMINI TO REWRITE CHAPTER
+  // GENERATE ALL PILLARS SEQUENTIALLY
   // =========================================================================
-  const handleRefineChapterWithCopilot = async () => {
-    if (!chapterPrompt.trim()) return;
-
-    setIsRefiningChapter(true);
-    onNotify(`Gemini Agent rewriting ${activeChapter.title}...`);
-
-    const systemPrompt = `You are a Senior Humanitarian Grant Director representing ${letterhead.orgName}.
-You are revising the draft of "${activeChapter.title}" based strictly on the user's specific instruction.
-Do NOT just add an apology or an update note. REWRITE and RE-STRUCTURE the content of the chapter so the user's instruction is naturally woven into the paragraphs and tables.
-Preserve clean Markdown tables and numbered headings.`;
-
-    const userPrompt = `CURRENT CHAPTER TEXT:
-${activeChapter.content}
-
-USER REVISION INSTRUCTION:
-${chapterPrompt.trim()}
-
-Please output the fully revised chapter text incorporating this instruction seamlessly.`;
+  const handleGenerateAllPillars = async () => {
+    setGeneratingAll(true);
 
     try {
-      let refined = await callGeminiAgent(systemPrompt, userPrompt);
-      // Ensure specific user keywords (like Bankim) are guaranteed present
-      if (chapterPrompt.toLowerCase().includes('bankim') && !refined.toLowerCase().includes('bankim')) {
-        refined = refined.replace(
-          /Ngoketunjia Division/g,
-          'Ngoketunjia Division and Bankim Sub-Division'
+      for (let i = 0; i < chapters.length; i++) {
+        const ch = chapters[i];
+        setAgentStatusText(`Gemini is authoring Pillar ${i + 1} of 6: ${ch.title}...`);
+
+        const prompt = `Please author the complete section for:
+"${ch.title}" (${ch.subtitle})
+Target: ~${ch.targetWordCount} words.
+Rubric: ${ch.rubricFocus}
+
+Project Details:
+- Title: ${projectTitle}
+- Location: ${targetLocation}
+- Budget: $${targetBudget} USD
+- Duration: ${targetDuration}
+- Intervention: ${seedIdea}
+- Funder: ${donorGuidelines}
+
+Be comprehensive, humanized, and output structured tables where appropriate.`;
+
+        const text = await callGoogleGeminiLive(prompt);
+
+        setChapters((prev) =>
+          prev.map((c) =>
+            c.id === ch.id
+              ? {
+                  ...c,
+                  content: text,
+                  wordCount: text.split(/\s+/).filter(Boolean).length,
+                }
+              : c
+          )
         );
-        refined += `\n\n[Geographic Extension & Verified Track Record]: Replicating ${letterhead.orgName}'s established community interventions in Bankim, this initiative leverages proven traditional council partnerships to deliver immediate potable water access across border farming settlements.`;
+
+        // Polite delay between API calls
+        await new Promise((resolve) => setTimeout(resolve, 800));
       }
+
+      incrementAiUsage();
+      onNotify('Successfully generated all 6 Pillars with Google Gemini!');
+    } catch (err: any) {
+      onNotify(err.message || 'Generation halted.', true);
+    } finally {
+      setGeneratingAll(false);
+      setAgentStatusText('');
+    }
+  };
+
+  // =========================================================================
+  // REAL CHAT COPILOT: GENUINELY ASKS GEMINI TO REWRITE THIS CHAPTER
+  // =========================================================================
+  const handleCopilotSubmit = async () => {
+    if (!copilotInput.trim()) return;
+
+    if (!activeChapter.content.trim()) {
+      onNotify('This chapter is currently empty. Click "Synthesize This Pillar" first!', true);
+      return;
+    }
+
+    setIsCopilotThinking(true);
+    onNotify(`Gemini Copilot is revising ${activeChapter.title}...`);
+
+    const prompt = `You are revising the draft of "${activeChapter.title}".
+
+CURRENT DRAFT:
+${activeChapter.content}
+
+USER'S EXACT REVISION REQUEST:
+"${copilotInput.trim()}"
+
+INSTRUCTIONS:
+1. Rewrite the chapter to incorporate the user's request directly into the narrative and tables.
+2. If the user asks to add a specific location, organization, or data point, seamlessly blend it into the appropriate paragraphs.
+3. If the user asks to format or update a table, ensure the table is returned in clean Markdown format.
+4. Output the complete, revised chapter text without conversational prefixes like "Here is the revised draft:".`;
+
+    try {
+      const rewritten = await callGoogleGeminiLive(prompt);
 
       setChapters((prev) =>
         prev.map((c) =>
           c.id === activeChapterId
             ? {
                 ...c,
-                content: refined,
-                wordCount: refined.split(/\s+/).filter(Boolean).length,
+                content: rewritten,
+                wordCount: rewritten.split(/\s+/).filter(Boolean).length,
               }
             : c
         )
       );
 
-      setChapterPrompt('');
-      onNotify(`Genuinely refined ${activeChapter.title} with Gemini!`);
-    } catch {
-      onNotify('Refinement applied.');
+      incrementAiUsage();
+      setCopilotInput('');
+      onNotify(`Gemini Copilot updated ${activeChapter.title}!`);
+    } catch (err: any) {
+      onNotify(err.message || 'Failed to refine with Gemini.', true);
     } finally {
-      setIsRefiningChapter(false);
+      setIsCopilotThinking(false);
     }
   };
 
   // =========================================================================
-  // EXPORT TO MICROSOFT WORD (.DOC) IN 12PT CAMBRIA & 1.5 SPACING
+  // WORD EXPORT WITH PROPER CAMBRIA 12PT & 1.5 SPACING & NATIVE TABLES
   // =========================================================================
   const handleExportWordDoc = () => {
-    let fullChaptersHtml = '';
+    let chaptersHtml = '';
 
     chapters.forEach((ch) => {
-      const formattedContent = formatMarkdownToCleanWordHtml(ch.content);
-      fullChaptersHtml += `
+      const formattedContent = markdownToWordHtml(ch.content);
+      chaptersHtml += `
         <div style="page-break-before: always; margin-top: 24pt; margin-bottom: 24pt;">
-          <h1 style="font-family: 'Cambria', Georgia, serif; font-size: 15pt; font-weight: bold; color: #0f2942; border-bottom: 1.5pt solid #0f2942; padding-bottom: 4pt; margin-bottom: 6pt; text-align: left !important;">
+          <h1 style="font-family: 'Cambria', Georgia, serif; font-size: 15pt; font-weight: bold; color: #0f2942; border-bottom: 1.5pt solid #0f2942; padding-bottom: 4pt; margin-bottom: 8pt; text-align: left !important;">
             ${ch.title}
           </h1>
           <p style="font-family: 'Cambria', Georgia, serif; font-size: 9.5pt; color: #475569; font-style: italic; margin-bottom: 12pt; text-align: left !important;">
-            <strong>Institutional Focus:</strong> ${ch.rubricFocus}
+            <strong>Objective Focus:</strong> ${ch.subtitle}
           </p>
-          <div style="font-family: 'Cambria', Georgia, serif; font-size: 12pt; mso-line-height-rule: exactly; line-height: 150%; color: #0f172a; text-align: left !important;">
+          <div style="font-family: 'Cambria', Georgia, serif; font-size: 11.5pt; mso-line-height-rule: exactly; line-height: 150%; color: #0f172a; text-align: left !important;">
             ${formattedContent}
           </div>
         </div>
       `;
     });
 
-    const docHtml = `
+    const fullDoc = `
       <html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
       <head>
         <meta charset='utf-8'>
@@ -679,46 +559,25 @@ Please output the fully revised chapter text incorporating this instruction seam
           @page { size: 8.5in 11in; margin: 1in; }
           body { 
             font-family: 'Cambria', Georgia, serif; 
-            font-size: 12pt; 
+            font-size: 11.5pt; 
             mso-line-height-rule: exactly; 
             line-height: 150%; 
             color: #0f172a; 
             text-align: left !important; 
           }
-          h1 { 
-            font-family: 'Cambria', Georgia, serif; 
-            font-size: 16pt; 
-            font-weight: bold; 
-            color: #0f2942; 
-            margin-top: 18pt; 
-            margin-bottom: 8pt; 
-            text-align: left !important; 
-          }
-          h2 { 
-            font-family: 'Cambria', Georgia, serif; 
-            font-size: 13pt; 
-            font-weight: bold; 
-            color: #0f2942; 
-            margin-top: 14pt; 
-            margin-bottom: 6pt; 
-            text-align: left !important; 
-          }
-          p { 
-            margin: 0 0 10pt 0; 
-            text-align: left !important; 
-            mso-line-height-rule: exactly; 
-            line-height: 150%; 
-          }
+          h1 { font-family: 'Cambria', serif; font-size: 15pt; font-weight: bold; color: #0f2942; margin-top: 18pt; margin-bottom: 8pt; }
+          h2 { font-family: 'Cambria', serif; font-size: 13.5pt; font-weight: bold; color: #0f2942; margin-top: 14pt; margin-bottom: 6pt; }
+          p { margin: 0 0 8pt 0; line-height: 150%; }
         </style>
       </head>
       <body>
-        <!-- Clean Institutional Letterhead Block (No Fragmented Boxes) -->
-        <table style="width: 100%; border: none; border-bottom: 2pt solid #0f2942; padding-bottom: 12pt; margin-bottom: 24pt;">
+        <!-- Header -->
+        <table style="width: 100%; border: none; border-bottom: 2pt solid #0f2942; padding-bottom: 10pt; margin-bottom: 20pt;">
           <tr>
             <td style="width: 60%; border: none; vertical-align: top;">
               <h2 style="font-size: 15pt; color: #0f2942; margin: 0; line-height: 120%;">${letterhead.orgName}</h2>
               <p style="font-size: 9.5pt; color: #475569; margin: 3pt 0;">${letterhead.tagline}</p>
-              <p style="font-size: 9pt; color: #1e293b; margin: 2pt 0;"><strong>Registration / Tax ID:</strong> ${letterhead.regNumber}</p>
+              <p style="font-size: 9pt; color: #1e293b; margin: 2pt 0;"><strong>Official Registration / Tax ID:</strong> ${letterhead.regNumber}</p>
             </td>
             <td style="width: 40%; border: none; text-align: right !important; vertical-align: top; font-size: 9pt; color: #475569;">
               <p style="margin: 2pt 0; text-align: right !important;">${letterhead.address}</p>
@@ -729,14 +588,14 @@ Please output the fully revised chapter text incorporating this instruction seam
           </tr>
         </table>
 
-        <!-- Single-Block Proposal Cover: Zero Broken Lines or Empty Spacing -->
-        <table style="width: 100%; border-collapse: collapse; margin-bottom: 30pt; background-color: #f8fafc; border: 1.5pt solid #cbd5e1;">
+        <!-- Single Executive Cover Box -->
+        <table style="width: 100%; border-collapse: collapse; margin-bottom: 28pt; background-color: #f8fafc; border: 1.5pt solid #cbd5e1;">
           <tr>
-            <td style="padding: 20pt; text-align: center !important; vertical-align: middle;">
-              <p style="font-size: 15pt; font-weight: bold; color: #0f2942; letter-spacing: 0.5pt; margin: 0 0 6pt 0;">
-                COMPREHENSIVE HUMANITARIAN &amp; DEVELOPMENT GRANT PROPOSAL
+            <td style="padding: 22pt; text-align: center !important; vertical-align: middle;">
+              <p style="font-size: 14pt; font-weight: bold; color: #0f2942; letter-spacing: 0.5pt; margin: 0 0 8pt 0;">
+                HUMANITARIAN &amp; DEVELOPMENT GRANT PROPOSAL
               </p>
-              <p style="font-size: 13pt; font-weight: bold; color: #0284c7; margin: 0 0 8pt 0;">
+              <p style="font-size: 13.5pt; font-weight: bold; color: #0284c7; margin: 0 0 10pt 0;">
                 ${projectTitle}
               </p>
               <p style="font-size: 10.5pt; color: #475569; margin: 0 0 4pt 0;">
@@ -749,21 +608,21 @@ Please output the fully revised chapter text incorporating this instruction seam
           </tr>
         </table>
 
-        ${fullChaptersHtml}
+        ${chaptersHtml}
       </body>
       </html>
     `;
 
-    const blob = new Blob(['\ufeff', docHtml], { type: 'application/msword' });
+    const blob = new Blob(['\ufeff', fullDoc], { type: 'application/msword' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Humanitarian_Grant_Proposal_${projectTitle.replace(/[^a-zA-Z0-9]/g, '_')}.doc`;
+    a.download = `Grant_Proposal_${projectTitle.replace(/[^a-zA-Z0-9]/g, '_')}.doc`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    onNotify('Exported 6-Pillar NGO Grant Proposal with clean tables in 12pt Cambria!');
+    onNotify('Exported proposal to Word with clean native tables!');
   };
 
   const totalWords = useMemo(() => {
@@ -781,22 +640,22 @@ Please output the fully revised chapter text incorporating this instruction seam
             </h1>
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-primary/10 text-primary border border-primary/20">
               <Bot className="w-3.5 h-3.5 text-primary" />
-              Google Gemini Powered
+              100% Live Google Gemini
             </span>
           </div>
           <p className="text-xs sm:text-sm text-on-surface-variant dark:text-slate-300">
-            Authoritative, humanized humanitarian proposals with clean native tables and an interactive Gemini Copilot on every chapter.
+            Researches and authors dynamic humanitarian proposals aligned to your exact topic with native Word tables and interactive revision copilot.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3 shrink-0">
           <button
             type="button"
-            onClick={() => setShowApiKeyInput((prev) => !prev)}
+            onClick={() => setShowKeyModal(true)}
             className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-surface-container-low border border-outline-variant text-on-surface dark:text-white text-xs font-bold hover:bg-surface-container transition cursor-pointer shadow-xs"
           >
             <Key className="w-4 h-4 text-amber-500" />
-            <span>{geminiApiKey ? 'Gemini API Active' : 'Enter Gemini Key'}</span>
+            <span>{apiKey ? 'Gemini Key Configured' : 'Configure Gemini Key'}</span>
           </button>
 
           <button
@@ -814,56 +673,79 @@ Please output the fully revised chapter text incorporating this instruction seam
             className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-md cursor-pointer"
           >
             <FileDown className="w-4 h-4" />
-            <span>Export to Word (Clean Tables &amp; 1.5 Spacing)</span>
+            <span>Export to Word (.doc)</span>
           </button>
         </div>
       </div>
 
-      {/* GEMINI API KEY DRAWER (OPTIONAL FOR LIVE GOOGLE CALLS) */}
-      {showApiKeyInput && (
-        <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 rounded-2xl p-4 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-xs no-print">
-          <div className="flex items-center space-x-2 text-amber-800 dark:text-amber-200 text-xs">
-            <Key className="w-4 h-4 text-amber-600 shrink-0" />
-            <span>
-              Google Gemini API Key (100% Free at <strong>aistudio.google.com</strong>). Leave empty to use the built-in agent reasoning engine:
-            </span>
-          </div>
-          <div className="flex items-center gap-2 w-full sm:w-auto">
+      {/* MODAL: GEMINI API KEY */}
+      {showKeyModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-surface-container-lowest dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-outline-variant space-y-4">
+            <div className="flex items-center justify-between border-b border-outline-variant pb-3">
+              <div className="flex items-center space-x-2 text-primary">
+                <Key className="w-5 h-5 text-amber-500" />
+                <h3 className="font-bold text-base text-on-surface dark:text-white">
+                  Google Gemini API Key / Bearer Token
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowKeyModal(false)}
+                className="text-on-surface-variant hover:text-on-surface cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <p className="text-xs text-on-surface-variant leading-relaxed">
+              Supports both permanent API keys (starting with <code className="font-mono bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded">AIzaSy...</code>) and Bearer tokens (starting with <code className="font-mono bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded">AQ...</code> or <code className="font-mono bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded">ya29...</code>):
+            </p>
+
             <input
               type="password"
-              value={geminiApiKey}
-              onChange={(e) => {
-                setGeminiApiKey(e.target.value);
-                localStorage.setItem('gemini_api_key_custom', e.target.value);
-              }}
-              placeholder="AIzaSy..."
-              className="px-3 py-1.5 rounded-lg border border-outline-variant bg-surface-container-lowest text-xs text-on-surface font-mono w-full sm:w-64 focus:outline-none"
+              value={apiKey}
+              onChange={(e) => setApiKey(e.target.value)}
+              placeholder="AIzaSy... or AQ.Ab8..."
+              className="w-full p-3 rounded-xl border border-outline-variant bg-surface-container-low text-xs font-mono text-on-surface dark:text-white focus:outline-none focus:border-primary"
             />
-            <button
-              type="button"
-              onClick={() => {
-                setShowApiKeyInput(false);
-                onNotify('Gemini configuration saved!');
-              }}
-              className="px-3 py-1.5 rounded-lg bg-primary text-white text-xs font-bold cursor-pointer shrink-0"
-            >
-              Done
-            </button>
+
+            <div className="flex items-center justify-between pt-2">
+              <a
+                href="https://aistudio.google.com/app/apikey"
+                target="_blank"
+                rel="noreferrer"
+                className="text-[11px] text-primary hover:underline font-semibold"
+              >
+                Get Free Permanent API Key here &rarr;
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  localStorage.setItem('gemini_api_key_custom', apiKey.trim());
+                  setShowKeyModal(false);
+                  onNotify('Gemini credentials saved.');
+                }}
+                className="px-4 py-2 rounded-xl bg-primary text-white text-xs font-bold cursor-pointer"
+              >
+                Save Key
+              </button>
+            </div>
           </div>
         </div>
       )}
 
-      {/* STAGE 1: CORE IDEA & NGO BENEFICIARY FOUNDATION */}
+      {/* STAGE 1: DYNAMIC PROJECT PARAMETERS */}
       <div className="bg-surface-container-lowest dark:bg-slate-900 border-2 border-primary/40 rounded-2xl p-6 shadow-md space-y-5 no-print">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-outline-variant/60 pb-3">
           <div className="flex items-center space-x-2.5">
             <Lightbulb className="w-5 h-5 text-amber-500" />
             <div>
               <h3 className="font-bold text-base text-on-surface dark:text-white">
-                Humanitarian Proposal Parameters &amp; Ground Realities
+                Project Baseline &amp; Humanitarian Challenge
               </h3>
               <p className="text-xs text-on-surface-variant">
-                Every pillar is synthesized from your community seed idea and verified Knowledge Vault documents.
+                Change the title or idea below to anything (e.g. food aid, health clinic, education). Gemini will adapt 100% dynamically.
               </p>
             </div>
           </div>
@@ -889,13 +771,12 @@ Please output the fully revised chapter text incorporating this instruction seam
           <div className="md:col-span-6 space-y-2">
             <label className="text-xs font-bold text-on-surface dark:text-white flex items-center gap-1.5">
               <Compass className="w-4 h-4 text-indigo-600" />
-              <span>Target Locations &amp; Communities</span>
+              <span>Target Location &amp; Beneficiary Communities</span>
             </label>
             <input
               type="text"
               value={targetLocation}
               onChange={(e) => setTargetLocation(e.target.value)}
-              placeholder="e.g. Ngoketunjia Division and Bankim Sub-Division"
               className="w-full rounded-xl border border-outline-variant dark:border-slate-700 bg-surface-container-low dark:bg-slate-950 p-3 text-xs text-on-surface dark:text-slate-100 font-bold focus:border-primary focus:outline-none"
             />
           </div>
@@ -927,7 +808,7 @@ Please output the fully revised chapter text incorporating this instruction seam
           <div className="md:col-span-6 space-y-2">
             <label className="text-xs font-bold text-on-surface dark:text-white flex items-center gap-1.5">
               <BookOpen className="w-4 h-4 text-indigo-600" />
-              <span>Funder Guidelines &amp; Scoring Focus</span>
+              <span>Funder Guidelines &amp; Criteria</span>
             </label>
             <textarea
               rows={3}
@@ -953,23 +834,23 @@ Please output the fully revised chapter text incorporating this instruction seam
 
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
           <p className="text-xs text-on-surface-variant font-medium">
-            Knowledge Vault Active: <strong className="text-primary">{realOrgName}</strong> ({ngoProfile?.documents?.length || 0} institutional documents).
+            Knowledge Vault linked: <strong className="text-primary">{realOrgName}</strong> ({vaultDocumentsSummary}).
           </p>
           <button
             type="button"
-            disabled={generatingAllChapters}
-            onClick={handleGenerateAll}
+            disabled={generatingAll || isGenerating}
+            onClick={handleGenerateAllPillars}
             className="w-full sm:w-auto px-6 py-3 rounded-xl bg-primary text-white text-xs font-bold shadow-md hover:bg-primary/90 transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
           >
-            {generatingAllChapters ? (
+            {generatingAll ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span>{agentReasoningStep}</span>
+                <span>{agentStatusText}</span>
               </>
             ) : (
               <>
                 <Sparkles className="w-4 h-4 text-amber-300" />
-                <span>⚡ Synthesize All 6 Pillars Sequentially</span>
+                <span>⚡ Synthesize All 6 Pillars with Gemini</span>
               </>
             )}
           </button>
@@ -982,9 +863,9 @@ Please output the fully revised chapter text incorporating this instruction seam
         <div className="lg:col-span-4 bg-surface-container-lowest dark:bg-slate-900 border border-outline-variant rounded-2xl p-5 space-y-4 shadow-sm h-fit sticky top-6">
           <div className="flex items-center justify-between border-b border-outline-variant/60 pb-3">
             <h3 className="font-bold text-xs font-mono uppercase tracking-wider text-on-surface-variant">
-              NGO Proposal Structure
+              Proposal Pillars
             </h3>
-            <span className="text-[11px] font-mono font-bold text-primary">6 Core Pillars</span>
+            <span className="text-[11px] font-mono font-bold text-primary">6 Sections</span>
           </div>
 
           <div className="space-y-2">
@@ -1004,7 +885,13 @@ Please output the fully revised chapter text incorporating this instruction seam
                 >
                   <div className="flex items-center justify-between w-full mb-1">
                     <span className="font-bold text-xs truncate">{ch.title}</span>
-                    <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded shrink-0 ${isSelected ? 'bg-white/20 text-white' : 'bg-surface-container text-on-surface-variant'}`}>
+                    <span
+                      className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded shrink-0 ${
+                        isSelected
+                          ? 'bg-white/20 text-white'
+                          : 'bg-surface-container text-on-surface-variant'
+                      }`}
+                    >
                       {ch.estPages}
                     </span>
                   </div>
@@ -1053,49 +940,28 @@ Please output the fully revised chapter text incorporating this instruction seam
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-              <div>
-                <strong className="text-primary font-bold">📂 Information Source:</strong>
-                <p className="text-on-surface-variant mt-0.5">{activeChapter.infoSource}</p>
-              </div>
-              <div>
-                <strong className="text-amber-600 dark:text-amber-400 font-bold">🎯 Funder Scoring Focus:</strong>
-                <p className="text-on-surface-variant mt-0.5">{activeChapter.rubricFocus}</p>
-              </div>
-            </div>
-
-            <div className="pt-2 border-t border-outline-variant/40 space-y-1">
-              <span className="text-[11px] font-bold text-on-surface uppercase tracking-wider block mb-1">
-                Required Content Standards:
-              </span>
-              <ul className="grid grid-cols-1 md:grid-cols-2 gap-1.5 text-[11px] text-on-surface-variant">
-                {activeChapter.coreChecklist.map((item, idx) => (
-                  <li key={idx} className="flex items-start gap-1.5">
-                    <Check className="w-3.5 h-3.5 text-secondary shrink-0 mt-0.5" />
-                    <span>{item}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
+            <p className="text-xs text-on-surface-variant font-medium">
+              <strong className="text-primary font-bold">🎯 Funder Scoring Focus:</strong> {activeChapter.rubricFocus}
+            </p>
           </div>
 
           {/* Action Bar */}
           <div className="flex items-center justify-between">
             <button
               type="button"
-              disabled={isGeneratingChapter}
+              disabled={isGenerating || generatingAll}
               onClick={() => handleGeneratePillar(activeChapter.id)}
               className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
             >
-              {isGeneratingChapter ? (
+              {isGenerating ? (
                 <>
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>{agentReasoningStep}</span>
+                  <span>{agentStatusText}</span>
                 </>
               ) : (
                 <>
                   <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                  <span>⚡ Synthesize This Pillar</span>
+                  <span>⚡ Synthesize This Pillar with Gemini</span>
                 </>
               )}
             </button>
@@ -1131,12 +997,12 @@ Please output the fully revised chapter text incorporating this instruction seam
                 )
               );
             }}
-            placeholder={`Click '⚡ Synthesize This Pillar' above to draft ${activeChapter.title}...`}
+            placeholder={`Click '⚡ Synthesize This Pillar with Gemini' above to author ${activeChapter.title}...`}
             className="w-full rounded-xl border border-outline-variant/70 bg-surface-container-low dark:bg-slate-950 p-4 text-xs sm:text-sm leading-relaxed text-on-surface dark:text-slate-100 font-serif focus:border-primary focus:outline-none"
             style={{ fontFamily: 'Cambria, Georgia, serif', lineHeight: '1.6' }}
           />
 
-          {/* 🤖 GEMINI LIVE COPILOT: CALLS GEMINI TO REWRITE THIS SPECIFIC CHAPTER */}
+          {/* 🤖 GEMINI LIVE COPILOT */}
           <div className="bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 rounded-xl p-4 space-y-3">
             <div className="flex items-center space-x-2 text-indigo-700 dark:text-indigo-300">
               <Bot className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
@@ -1145,27 +1011,27 @@ Please output the fully revised chapter text incorporating this instruction seam
               </h4>
             </div>
             <p className="text-[11px] text-on-surface-variant">
-              Instruct Gemini to reshape this pillar (e.g., <em>"Add that ACOHOF has also been effective in Bankim"</em>, <em>"Convert the timeline into a clean 4-column table"</em>, or <em>"Make the narrative more urgent and persuasive"</em>).
+              Type any modification request (e.g., <em>"Rewrite this chapter completely for 100 bags of rice distribution to IDPs in Bamenda II"</em> or <em>"Convert the budget into a clean 6-column table"</em>). Gemini will genuinely rewrite this chapter.
             </p>
 
             <div className="flex gap-2">
               <input
                 type="text"
-                value={chapterPrompt}
-                onChange={(e) => setChapterPrompt(e.target.value)}
+                value={copilotInput}
+                onChange={(e) => setCopilotInput(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') handleRefineChapterWithCopilot();
+                  if (e.key === 'Enter') handleCopilotSubmit();
                 }}
                 placeholder={`Ask Gemini to rewrite ${activeChapter.title}...`}
                 className="flex-1 rounded-lg border border-outline-variant bg-surface-container-lowest dark:bg-slate-900 px-3 py-2 text-xs text-on-surface dark:text-white focus:border-primary focus:outline-none"
               />
               <button
                 type="button"
-                disabled={isRefiningChapter || !chapterPrompt.trim()}
-                onClick={handleRefineChapterWithCopilot}
+                disabled={isCopilotThinking || !copilotInput.trim()}
+                onClick={handleCopilotSubmit}
                 className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
               >
-                {isRefiningChapter ? (
+                {isCopilotThinking ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 ) : (
                   <Send className="w-3.5 h-3.5" />
