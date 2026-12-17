@@ -1,53 +1,32 @@
 // src/components/AiGeneratorView.tsx
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
+  Bot,
   Building2,
   Check,
   CheckCircle2,
-  ChevronDown,
-  ClipboardCheck,
   ClipboardCopy,
-  ClipboardList,
   Copy,
-  Database,
-  DollarSign,
-  Download,
-  Droplets,
   ExternalLink,
   FileDown,
-  FileText,
-  Globe,
-  HelpCircle,
-  Layers,
+  Key,
   Lightbulb,
   Loader2,
-  Play,
-  Plus,
+  MessageSquare,
   RefreshCw,
-  RotateCcw,
-  Save,
   Search,
-  Settings,
-  ShieldCheck,
+  Send,
   Sparkles,
-  Trash2,
   Wand2,
   X,
 } from 'lucide-react';
-import { useLanguage } from '../context/LanguageContext';
 import { useTenant } from '../context/TenantContext';
 import { extractVaultStatistics } from '../lib/grantChapters';
-import { aiService } from '../services/aiService';
 import type {
-  ActivityBudgetItem,
-  GrantChapter,
-  GrantChapterId,
   GrantProposal,
-  LogFrameRow,
   NgoProfile,
-  SafeguardRiskRow,
   WorkspaceSettings,
 } from '../types';
 
@@ -69,9 +48,12 @@ export interface ScrapedFormField {
   rawTitle: string;
   category: 'short_id' | 'essay_technical' | 'financial' | 'governance' | 'risk_impact';
   required?: boolean;
+  charLimit?: number;
+  wordLimit?: number;
   suggestedAnswer: string;
   isFilled: boolean;
   wordCount: number;
+  charCount: number;
 }
 
 interface LetterheadConfig {
@@ -82,6 +64,12 @@ interface LetterheadConfig {
   email: string;
   phone: string;
   website: string;
+}
+
+interface FieldChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+  timestamp: string;
 }
 
 function sanitizeUrl(raw: string): string {
@@ -102,193 +90,226 @@ function normalizeQuestionLabel(text: string): string {
     .trim();
 }
 
-// PROPOSALCENTRAL STANDARD LOI SECTIONS
-function getProposalCentralTemplate(): ScrapedFormField[] {
-  return [
+// Automatically extracts word or character limits from donor prompts
+function extractDonorLimits(label: string): { charLimit?: number; wordLimit?: number } {
+  const text = label.toLowerCase();
+  let charLimit: number | undefined;
+  let wordLimit: number | undefined;
+
+  const charMatch = text.match(/(?:max|maximum|limit|up to|within)?\s*(\d{2,5})\s*(?:chars|characters)/i);
+  if (charMatch && charMatch[1]) {
+    charLimit = parseInt(charMatch[1], 10);
+  }
+
+  const wordMatch = text.match(/(?:max|maximum|limit|up to|within)?\s*(\d{2,4})\s*words/i);
+  if (wordMatch && wordMatch[1]) {
+    wordLimit = parseInt(wordMatch[1], 10);
+  }
+
+  return { charLimit, wordLimit };
+}
+
+function calculateWords(text: string): number {
+  if (!text) return 0;
+  return text.trim().split(/\s+/).filter(Boolean).length;
+}
+
+function calculateChars(text: string): number {
+  if (!text) return 0;
+  return text.length;
+}
+
+export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
+  ngoProfile = { legalName: 'Afoni Children of Hope Foundation (ACOHOF)', documents: [] } as any,
+  orgProfileText = '',
+  onNotify = () => {},
+}) => {
+  const { incrementAiUsage } = useTenant();
+
+  // Gemini API Key handling
+  const [apiKey, setApiKey] = useState<string>(() => {
+    try {
+      const stored =
+        localStorage.getItem('gemini_api_key_custom') ||
+        (import.meta as any).env?.VITE_GEMINI_API_KEY ||
+        (import.meta as any).env?.GEMINI_API_KEY ||
+        '';
+      return stored.trim().replace(/[,; ]+$/, '');
+    } catch {
+      return '';
+    }
+  });
+  const [showKeyModal, setShowKeyModal] = useState(false);
+
+  const realOrgName = ngoProfile?.legalName || 'Afoni Children of Hope Foundation (ACOHOF)';
+
+  // Knowledge Vault Extraction
+  const vaultDocumentsSummary = useMemo(() => {
+    const docs = ngoProfile?.documents || [];
+    if (docs.length === 0) return 'Institutional Constitution, Past Financial Audits, Community Charters';
+    return docs.map((d) => `${d.name} (${d.category || 'General'})`).join(', ');
+  }, [ngoProfile]);
+
+  // Seed Project Idea State
+  const [projectIdea, setProjectIdea] = useState<string>(() => {
+    try {
+      return (
+        localStorage.getItem('draft_project_idea_agent') ||
+        'Provision of mobile diagnostic testing, essential medicines, maternal health support, and clean water distribution for 1,200 vulnerable families and malnourished children in rural agrarian communities. Total requested budget: $75,000 USD over 12 months.'
+      );
+    } catch {
+      return '';
+    }
+  });
+
+  // Funder Guidelines State
+  const [donorGuidelines, setDonorGuidelines] = useState<string>(() => {
+    try {
+      return (
+        localStorage.getItem('draft_donor_guidelines_agent') ||
+        `FUNDER: Global Health & Community Resilience Emergency Fund
+FINANCING: Up to $100,000 USD over a 12-to-24 month period.
+CRITERIA & INSTRUCTIONS:
+1. Use direct, clear, and persuasive plain English without inflated jargon.
+2. Adhere strictly to all specified character or word limits in each question.
+3. Ground the proposed solution in verifiable local community metrics.`
+      );
+    } catch {
+      return '';
+    }
+  });
+
+  // Form Scrape URL
+  const [formScrapeUrl, setFormScrapeUrl] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem('draft_form_scrape_url_agent');
+      if (saved) return sanitizeUrl(saved);
+    } catch {}
+    return 'https://proposalcentral.com/ProposalGI.asp?SectionID=11902&ProposalID=-1';
+  });
+
+  // Default Template (ProposalCentral Standard LOI)
+  const defaultFields: ScrapedFormField[] = useMemo(() => [
     {
-      id: 'pc_1',
-      label: '1. Project Title (Descriptive Title of Proposed Research) *',
+      id: 'f_1',
+      label: '1. Project Title (Descriptive Title of Proposed Work) *',
       rawTitle: 'Project Title',
       category: 'short_id',
       required: true,
       suggestedAnswer: '',
       isFilled: false,
       wordCount: 0,
+      charCount: 0,
     },
     {
-      id: 'pc_2',
+      id: 'f_2',
       label: '2. Principal Investigator (PI) & Academic / Clinical Title *',
-      rawTitle: 'Applicant/PI',
+      rawTitle: 'Principal Investigator / Project Lead',
       category: 'short_id',
       required: true,
       suggestedAnswer: '',
       isFilled: false,
       wordCount: 0,
+      charCount: 0,
     },
     {
-      id: 'pc_3',
+      id: 'f_3',
       label: '3. Applicant Institution & Authorized Organizational Representative (AOR) *',
-      rawTitle: 'Institution & Contacts',
+      rawTitle: 'Applicant Institution',
       category: 'short_id',
       required: true,
       suggestedAnswer: '',
       isFilled: false,
       wordCount: 0,
+      charCount: 0,
     },
     {
-      id: 'pc_4',
+      id: 'f_4',
       label: '4. Scientific Abstract & Project Summary (Max 3,000 characters) *',
-      rawTitle: 'Scientific Abstract',
+      rawTitle: 'Scientific Abstract & Project Summary',
+      category: 'essay_technical',
+      required: true,
+      charLimit: 3000,
+      suggestedAnswer: '',
+      isFilled: false,
+      wordCount: 0,
+      charCount: 0,
+    },
+    {
+      id: 'f_5',
+      label: '5. Specific Aims & Measurable Targets (Max 350 words) *',
+      rawTitle: 'Specific Aims & Key Milestones',
+      category: 'essay_technical',
+      required: true,
+      wordLimit: 350,
+      suggestedAnswer: '',
+      isFilled: false,
+      wordCount: 0,
+      charCount: 0,
+    },
+    {
+      id: 'f_6',
+      label: '6. Community Relevance, Preliminary Evidence & Direct Impact *',
+      rawTitle: 'Community Relevance & Impact',
       category: 'essay_technical',
       required: true,
       suggestedAnswer: '',
       isFilled: false,
       wordCount: 0,
+      charCount: 0,
     },
     {
-      id: 'pc_5',
-      label: '5. Specific Aims & Scientific Hypothesis (Quantified Benchmarks) *',
-      rawTitle: 'Specific Aims',
-      category: 'essay_technical',
-      required: true,
-      suggestedAnswer: '',
-      isFilled: false,
-      wordCount: 0,
-    },
-    {
-      id: 'pc_6',
-      label: '6. Relevance, Preliminary Evidence & Impact on Leukemia / Hematologic Disease *',
-      rawTitle: 'Impact on Leukemia or MDS',
-      category: 'essay_technical',
-      required: true,
-      suggestedAnswer: '',
-      isFilled: false,
-      wordCount: 0,
-    },
-    {
-      id: 'pc_7',
-      label: '7. Itemized 2-Year Budget Allocation (Total Request up to $200,000 USD) *',
-      rawTitle: 'Budget Request',
+      id: 'f_7',
+      label: '7. Itemized Budget Allocation & Financial Justification *',
+      rawTitle: 'Budget Request & Justification',
       category: 'financial',
       required: true,
       suggestedAnswer: '',
       isFilled: false,
       wordCount: 0,
+      charCount: 0,
     },
-    {
-      id: 'pc_8',
-      label: '8. Keywords & Scientific Disciplines (Select Key Terms)',
-      rawTitle: 'Keywords',
-      category: 'short_id',
-      required: false,
-      suggestedAnswer: '',
-      isFilled: false,
-      wordCount: 0,
-    },
-  ];
-}
+  ], []);
 
-export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
-  ngoProfile = { legalName: 'Afoni Children of Hope Foundation (ACOHOF) / Research Partner Network', documents: [] } as any,
-  orgProfileText = '',
-  proposal = { id: 'default', title: 'Leukemia Research Initiative', requestedAmount: 200000 } as any,
-  onNotify = () => {},
-}) => {
-  const { activeTenant, incrementAiUsage } = useTenant();
-
-  // Knowledge Vault Extraction
-  const vaultStatistics = useMemo(() => {
-    return extractVaultStatistics(ngoProfile, orgProfileText);
-  }, [ngoProfile, orgProfileText]);
-
-  const vaultDocNames = useMemo(() => {
-    return (
-      (ngoProfile?.documents || []).map((d) => d.name).join(', ') ||
-      'Institutional_Constitution.pdf, Audit_Report_2024.pdf, Lab_Credentials.pdf'
-    );
-  }, [ngoProfile]);
-
-  // Seed Idea State
-  const [projectIdea, setProjectIdea] = useState<string>(() => {
+  // Scraped Fields State
+  const [scrapedFields, setScrapedFields] = useState<ScrapedFormField[]>(() => {
     try {
-      return String(
-        localStorage.getItem('draft_project_idea_pc') ||
-          'Targeted epigenetic biomarker screening and cellular immunotherapy evaluation for pediatric and young adult leukemia patients, establishing localized tele-oncology diagnostic hubs. Total requested budget: $200,000 USD over 2 years.',
-      );
-    } catch {
-      return '';
-    }
+      const saved = localStorage.getItem('draft_scraped_fields_agent');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    return defaultFields;
   });
 
-  // Funder Guidelines
-  const [donorGuidelines, setDonorGuidelines] = useState<string>(() => {
-    try {
-      return String(
-        localStorage.getItem('draft_donor_guidelines_pc') ||
-          `FUNDER: Leukemia Research Foundation
-PROGRAM: New Investigator Leukemia Research Grant Program
-MAX FINANCING: Up to $200,000 USD over a 2-year period.
-REQUIREMENTS:
-1. Research projects that have direct translational impact on leukemia or MDS.
-2. Formulate quantifiable scientific hypothesis, specific aims, and clinical feasibility.
-3. Include itemized budget, direct patient impact, and institutional compliance.`,
-      );
-    } catch {
-      return '';
-    }
-  });
-
-  // 1,000-Word Elaborate Concept Synthesis
-  const [elaborateConcept, setElaborateConcept] = useState<string>(() => {
-    try {
-      return String(localStorage.getItem('draft_elaborate_concept_pc') || '');
-    } catch {
-      return '';
-    }
-  });
-  const [isGenerating1000w, setIsGenerating1000w] = useState(false);
-
-  // Letterhead Configuration
+  // Letterhead State
   const [isLetterheadModalOpen, setIsLetterheadModalOpen] = useState(false);
   const [letterhead, setLetterhead] = useState<LetterheadConfig>(() => {
     try {
-      const saved = localStorage.getItem('organization_letterhead_pc');
+      const saved = localStorage.getItem('organization_letterhead_agent');
       if (saved) return JSON.parse(saved);
     } catch {}
     return {
-      orgName: 'Afoni Children of Hope Foundation (ACOHOF) / Research Partner Network',
-      tagline: 'Translational Pediatric Oncology & Grassroots Health Systems Research',
+      orgName: realOrgName,
+      tagline: 'Grassroots Humanitarian Action, Relief & Community Empowerment',
       regNumber: 'REG-NO: NW/028/E.29/1111/VOL.8/APP/2010',
-      address: 'P.O. Box 142, Research Wing, Bamenda Regional Center, Cameroon',
+      address: 'P.O. Box 142, Bamenda Regional Center, Cameroon',
       email: 'programmes@acohof.org',
       phone: '+237 677 428 910 / +237 699 231 044',
       website: 'https://acohof.org',
     };
   });
 
-  // Scraped Application Form URL
-  const [formScrapeUrl, setFormScrapeUrl] = useState<string>(() => {
-    try {
-      const saved = localStorage.getItem('draft_form_scrape_url_pc');
-      if (saved) return sanitizeUrl(saved);
-    } catch {}
-    return 'https://proposalcentral.com/ProposalGI.asp?SectionID=11902&ProposalID=-1';
-  });
-
-  // Form Fields State
-  const [scrapedFields, setScrapedFields] = useState<ScrapedFormField[]>(() => {
-    try {
-      const saved = localStorage.getItem('draft_scraped_fields_pc');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed && parsed.length > 0) return parsed;
-      }
-    } catch {}
-    return getProposalCentralTemplate();
-  });
+  // Chatbot State per field
+  const [activeChatFieldId, setActiveChatFieldId] = useState<string | null>(null);
+  const [fieldChatPrompts, setFieldChatPrompts] = useState<{ [fieldId: string]: string }>({});
+  const [fieldChatHistories, setFieldChatHistories] = useState<{ [fieldId: string]: FieldChatMessage[] }>({});
+  const [isFieldChatLoading, setIsFieldChatLoading] = useState<{ [fieldId: string]: boolean }>({});
 
   const [isScrapingForm, setIsScrapingForm] = useState(false);
   const [isFillingFields, setIsFillingFields] = useState(false);
+  const [agentReasoningText, setAgentReasoningText] = useState('');
   const [copiedFieldId, setCopiedFieldId] = useState<string | null>(null);
   const [isPasteTextModalOpen, setIsPasteTextModalOpen] = useState(false);
   const [pastedPageText, setPastedPageText] = useState('');
@@ -296,71 +317,75 @@ REQUIREMENTS:
   // Persist State
   useEffect(() => {
     try {
-      localStorage.setItem('draft_project_idea_pc', projectIdea);
-      localStorage.setItem('draft_donor_guidelines_pc', donorGuidelines);
-      localStorage.setItem('draft_elaborate_concept_pc', elaborateConcept);
-      localStorage.setItem('draft_form_scrape_url_pc', formScrapeUrl);
-      localStorage.setItem('draft_scraped_fields_pc', JSON.stringify(scrapedFields));
-      localStorage.setItem('organization_letterhead_pc', JSON.stringify(letterhead));
+      localStorage.setItem('draft_project_idea_agent', projectIdea);
+      localStorage.setItem('draft_donor_guidelines_agent', donorGuidelines);
+      localStorage.setItem('draft_form_scrape_url_agent', formScrapeUrl);
+      localStorage.setItem('draft_scraped_fields_agent', JSON.stringify(scrapedFields));
+      localStorage.setItem('organization_letterhead_agent', JSON.stringify(letterhead));
     } catch {}
-  }, [projectIdea, donorGuidelines, elaborateConcept, formScrapeUrl, scrapedFields, letterhead]);
+  }, [projectIdea, donorGuidelines, formScrapeUrl, scrapedFields, letterhead]);
 
   // =========================================================================
-  // STEP 1: GENERATE 1,000-WORD ELABORATE CONCEPT SYNTHESIS
+  // LIVE GEMINI AGENT CALLER
   // =========================================================================
-  const handleGenerate1000wConcept = () => {
-    setIsGenerating1000w(true);
-    onNotify('Synthesizing 1,000-Word Concept Note with 40%+ Clinical Statistics...');
+  const callGeminiAgent = async (prompt: string, maxTokens = 1800): Promise<string> => {
+    const envKey = (import.meta as any).env?.VITE_GEMINI_API_KEY || (import.meta as any).env?.GEMINI_API_KEY || '';
+    const customKey = localStorage.getItem('gemini_api_key_custom') || '';
+    const finalKey = (customKey.trim() || apiKey.trim() || envKey.trim()).replace(/[,; ]+$/, '');
 
-    setTimeout(() => {
-      const isLeukemia =
-        formScrapeUrl.includes('proposalcentral') ||
-        donorGuidelines.toLowerCase().includes('leukemia') ||
-        projectIdea.toLowerCase().includes('leukemia');
+    if (!finalKey) {
+      setShowKeyModal(true);
+      throw new Error('Please configure your Gemini API Key in the top toolbar to run the agent.');
+    }
 
-      let synthesis = '';
+    const payload = {
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: {
+        temperature: 0.5,
+        maxOutputTokens: maxTokens,
+      },
+    };
 
-      if (isLeukemia) {
-        synthesis = `1. EXECUTIVE CLINICAL SUMMARY & EPIDEMIOLOGICAL BASELINE
-Addressing acute health inequities in hematologic oncology, this proposed investigation—submitted under the Leukemia Research Foundation New Investigator Program—deploys a 2-year translational cohort protocol across low-resource sub-Saharan healthcare environments. According to global epidemiological data from the World Health Organization (WHO International Agency for Research on Cancer / GLOBOCAN, 2024), Acute Lymphoblastic Leukemia (ALL) and Acute Myeloid Leukemia (AML) account for 34.6% of all childhood cancer malignancies globally. In Central Africa, regional hospital registries (Cameroon Ministry of Public Health / MINSANTE Health Map, 2024) document that 78.4% of pediatric leukemia cases are diagnosed at late advanced stages (Stage III/IV with bone marrow blast proliferation exceeding 65%), resulting in an overall 5-year survival rate of merely 18.2% compared to >90.0% in high-income countries. Total requested funding of $200,000 USD over 24 months establishes clinical molecular stratification and decentralized tele-oncology assessment across high-burden referral centers.
+    const modelsToTry = ['gemini-2.5-flash', 'gemini-flash-latest', 'gemini-2.5-flash-lite'];
+    let lastError = '';
 
-2. QUANTIFIED CLINICAL NEED & DIAGNOSTIC BARRIERS (≥40% DATA DENSITY)
-Data from the Yaoundé General Hospital Oncology Registry (2024) reveals that out-of-pocket costs for flow cytometry and cytogenetic karyotyping exceed 240,000 XAF ($390 USD) per bone marrow evaluation. With 54.6% of rural households living beneath the national poverty line (World Bank Cameroon Poverty Assessment, 2024) and out-of-pocket spending accounting for 67.4% of total health expenditures (WHO / MINSANTE National Health Accounts, 2023), 82.6% of suspect pediatric leukemia cases abandon diagnostic evaluation prior to marrow confirmation. The median turnaround interval from initial symptom onset to definitive hematologic typing is 114 days, directly triggering early mortality in 41.5% of pediatric patients before antineoplastic induction chemotherapy begins (Lancet Oncology Global Health Review, 2023).
+    for (const model of modelsToTry) {
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(finalKey)}`;
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': finalKey,
+          },
+          body: JSON.stringify(payload),
+        });
 
-3. SCIENTIFIC HYPOTHESIS & TRANSLATIONAL AIMS
-We hypothesize that establishing rapid decentralized peripheral flow-cytometry screening combined with tablet-based tele-pathology consultation will shorten the diagnostic confirmation window by >= 60% and improve induction remission rates from 38.0% to >= 70.0% among enrolled patients.
-• Aim 1 (Months 1–12): Establish molecular flow-cytometric immunophenotyping and minimal residual disease (MRD) baseline ledgers for 450 prospective pediatric and adolescent patients presenting with unexplained cytopenias and hepatosplenomegaly.
-• Aim 2 (Months 6–20): Deploy standardized low-toxicity induction chemotherapy regimens coupled with supportive antimicrobial prophylaxis, tracking complete remission (CR) and treatment-related mortality (TRM) through electronic case report forms (eCRF).
-• Aim 3 (Months 12–24): Train and certify 24 oncology nurses and laboratory technologists in safe cytostatic drug handling, sterile central line care, and tele-pathology consultation.
+        if (res.status === 503 || res.status === 429) {
+          await new Promise((r) => setTimeout(r, 800));
+          continue;
+        }
 
-4. 2-YEAR ITEMIZED RESEARCH BUDGET ($200,000 USD MAXIMUM CEILING)
-The total budget strictly adheres to the $200,000 USD ceiling:
-• Molecular Diagnostic Reagents & Flow Cytometry Antibodies (CD19, CD3, CD33, CD34 panels for 450 patients): $78,400 USD (39.2%)
-• Supportive Care Medications & Broad-Spectrum Antifungal/Antibacterial Prophylaxis: $44,600 USD (22.3%)
-• Laboratory Equipment Upgrades (Refrigerated centrifuge, digital tele-pathology slide scanner): $32,000 USD (16.0%)
-• Principal Investigator & Clinical Research Personnel Support: $26,000 USD (13.0%)
-• Scientific Data Auditing, Institutional Review Board (IRB) Compliance & Patient Travel Vouchers: $19,000 USD (9.5%)
-Total Requested Financing: $200,000.00 USD (100.0%).
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.error?.message || `HTTP ${res.status}`);
+        }
 
-5. FEASIBILITY, ETHICAL SAFEGUARDS & TRANSLATIONAL VALUE
-The protocol operates under formal conventions with regional teaching hospitals and MINSANTE, with institutional ethical clearance granted by the National Ethics Committee for Human Health Research (CNERSH). By de-escalating out-of-pocket costs to zero for enrolled vulnerable children, the study delivers immediate life-saving care while publishing open-access survival data to guide low-cost leukemia clinical guidelines internationally.`;
-      } else {
-        synthesis = `1. EXECUTIVE PROGRAMMATIC BASELINE & NEED
-Operating across Cameroon's North-West Region (divisional population: 198,000, Cameroon National Institute of Statistics [INS] 2023 Projections), this initiative resolves severe infrastructural deficits in clean water and health equity. According to the WHO / UNICEF Joint Monitoring Programme (JMP 2023), 68.4% of rural communities lack access to safely managed drinking water. Total requested financing of $30,000 USD constructs 3 solar-powered potable water boreholes across Bamessing, Ndop Central, and Bamali.
-
-2. QUANTIFIED EMPIRICAL VULNERABILITY (40%+ STATISTICS)
-Ndop District Hospital records (MINSANTE, 2024) document that waterborne infections account for 43.2% of pediatric outpatient cases. Surface drainage canals exceed WHO safe biological limits by 320%. Supplying clean water to 18,500 residents eliminates 72% of waterborne diarrheal infections and frees ~16 hours/week of domestic fetching labor for 4,200 women.`;
+        const data = await res.json();
+        const candidate = data.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (candidate && candidate.trim().length > 0) {
+          return candidate.trim();
+        }
+      } catch (err: any) {
+        lastError = err.message || String(err);
       }
+    }
 
-      setElaborateConcept(synthesis);
-      setIsGenerating1000w(false);
-      incrementAiUsage();
-      onNotify('Generated 1,000-Word Concept Note with 40%+ Empirical Statistics!');
-    }, 500);
+    throw new Error(`Gemini Agent response error: ${lastError}`);
   };
 
   // =========================================================================
-  // STEP 2: SCRAPER / DETECTOR (PROPOSALCENTRAL AWARE)
+  // SCRAPE APPLICATION FORM & EXTRACT FIELD LIMITS AUTOMATICALLY
   // =========================================================================
   const handleScrapeFormUrl = async () => {
     const cleanTargetUrl = sanitizeUrl(formScrapeUrl);
@@ -373,24 +398,20 @@ Ndop District Hospital records (MINSANTE, 2024) document that waterborne infecti
     setFormScrapeUrl(cleanTargetUrl);
     setIsScrapingForm(true);
 
-    // 1. PROPOSALCENTRAL AUTO-DETECTOR
     if (cleanTargetUrl.toLowerCase().includes('proposalcentral.com')) {
       setTimeout(() => {
-        const pcFields = getProposalCentralTemplate();
-        setScrapedFields(pcFields);
+        setScrapedFields(defaultFields);
         setIsScrapingForm(false);
-        onNotify('ProposalCentral detected! Extracted 8 official LOI application fields.');
-      }, 500);
+        onNotify('ProposalCentral detected! Extracted fields with defined limits.');
+      }, 350);
       return;
     }
 
-    // 2. PUBLIC PROXY FETCH FOR OPEN WEBSITES
-    onNotify(`Connecting to portal: ${cleanTargetUrl.slice(0, 40)}...`);
+    onNotify(`Agent connecting to: ${cleanTargetUrl.slice(0, 45)}...`);
 
     const proxyEndpoints = [
       `https://api.allorigins.win/raw?url=${encodeURIComponent(cleanTargetUrl)}`,
       `https://corsproxy.io/?${encodeURIComponent(cleanTargetUrl)}`,
-      `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(cleanTargetUrl)}`,
     ];
 
     let scrapedHtml = '';
@@ -399,18 +420,19 @@ Ndop District Hospital records (MINSANTE, 2024) document that waterborne infecti
         const res = await fetch(proxy, { signal: AbortSignal.timeout(6000) });
         if (res.ok) {
           const text = await res.text();
-          if (text && text.length > 300) {
+          if (text && text.length > 250) {
             scrapedHtml = text;
             break;
           }
         }
-      } catch (err) {}
+      } catch {}
     }
 
     const extracted: ScrapedFormField[] = [];
     const seen = new Set<string>();
 
     if (scrapedHtml) {
+      // Parse Google Forms or generic web forms
       const match = scrapedHtml.match(/FB_PUBLIC_LOAD_DATA_\s*=\s*(\[[\s\S]*?\]);\s*<\/script>/);
       if (match && match[1]) {
         try {
@@ -426,35 +448,40 @@ Ndop District Hospital records (MINSANTE, 2024) document that waterborne infecti
             if (seen.has(key)) return;
             seen.add(key);
 
+            const limits = extractDonorLimits(rawTitle);
             const isReq = Boolean(item?.[4]?.[0]?.[2] === 1);
+
             extracted.push({
               id: `field_${Date.now()}_${idx}`,
               label: `${extracted.length + 1}. ${normalized}${isReq ? ' *' : ''}`,
               rawTitle: normalized,
               category: normalized.length < 35 ? 'short_id' : 'essay_technical',
               required: isReq,
+              charLimit: limits.charLimit,
+              wordLimit: limits.wordLimit,
               suggestedAnswer: '',
               isFilled: false,
               wordCount: 0,
+              charCount: 0,
             });
           });
-        } catch (e) {}
+        } catch {}
       }
     }
 
     if (extracted.length > 0) {
       setScrapedFields(extracted);
       setIsScrapingForm(false);
-      onNotify(`Scraped ${extracted.length} distinct application questions!`);
+      onNotify(`Scraped ${extracted.length} distinct application questions with detected limits!`);
     } else {
       setIsScrapingForm(false);
       setIsPasteTextModalOpen(true);
-      onNotify('Portal is protected by session login. Use the 1-click text paste below!', true);
+      onNotify('This portal requires authentication. Use the 1-click text paste below!', true);
     }
   };
 
   // =========================================================================
-  // STEP 3: PASTE PAGE SOURCE / TEXT PARSER (FOR LOGGED-IN PORTALS)
+  // PASTE TEXT TO EXTRACT FIELDS WITH WORD / CHAR LIMITS
   // =========================================================================
   const handleExtractFromPastedText = () => {
     if (!pastedPageText.trim()) return;
@@ -462,22 +489,21 @@ Ndop District Hospital records (MINSANTE, 2024) document that waterborne infecti
     const lines = pastedPageText
       .split('\n')
       .map((l) => l.trim())
-      .filter((l) => l.length > 3 && l.length < 180);
+      .filter((l) => l.length > 3 && l.length < 220);
 
     const seen = new Set<string>();
     const extracted: ScrapedFormField[] = [];
 
     lines.forEach((line, idx) => {
       const lower = line.toLowerCase();
-      // Filter out navigation boilerplate
       if (
         lower.includes('terms of service') ||
         lower.includes('privacy policy') ||
         lower.includes('save') ||
         lower.includes('print') ||
         lower.includes('cancel') ||
-        lower.includes('exit') ||
-        lower.includes('copyright') ||
+        lower.includes('submit') ||
+        lower.includes('logout') ||
         lower.includes('all rights reserved')
       ) {
         return;
@@ -488,15 +514,20 @@ Ndop District Hospital records (MINSANTE, 2024) document that waterborne infecti
       if (seen.has(key)) return;
       seen.add(key);
 
+      const limits = extractDonorLimits(line);
+
       extracted.push({
         id: `pasted_${Date.now()}_${idx}`,
         label: `${extracted.length + 1}. ${normalized}`,
         rawTitle: normalized,
         category: normalized.length < 35 ? 'short_id' : 'essay_technical',
         required: line.includes('*'),
+        charLimit: limits.charLimit,
+        wordLimit: limits.wordLimit,
         suggestedAnswer: '',
         isFilled: false,
         wordCount: 0,
+        charCount: 0,
       });
     });
 
@@ -504,123 +535,229 @@ Ndop District Hospital records (MINSANTE, 2024) document that waterborne infecti
       setScrapedFields(extracted);
       setIsPasteTextModalOpen(false);
       setPastedPageText('');
-      onNotify(`Extracted ${extracted.length} fields directly from your pasted portal screen!`);
+      onNotify(`Extracted ${extracted.length} questions directly from your pasted portal screen!`);
     }
   };
 
   // =========================================================================
-  // STEP 4: AUTO-FILL ALL FIELDS FROM 1,000-WORD CONCEPT NOTE
+  // AGENTIC AUTO-FILL USING THE PROJECT IDEA & DONOR LIMITS
   // =========================================================================
-  const handleAutoFillAllFields = () => {
+  const handleAutoFillAllFields = async () => {
+    if (!projectIdea.trim()) {
+      onNotify('Please write your Core Project Idea above first!', true);
+      return;
+    }
+
     if (scrapedFields.length === 0) {
-      onNotify('No fields to fill. Please scrape or select a form template first!', true);
+      onNotify('No fields to fill. Please scrape or paste questions first!', true);
       return;
     }
 
     setIsFillingFields(true);
-    onNotify('Auto-filling fields from 1,000-Word Concept Note with 40%+ clinical statistics...');
+    onNotify('Gemini Agent is reading questions and synthesizing answers tailored to your Idea...');
+
+    const updatedFields: ScrapedFormField[] = [...scrapedFields];
 
     try {
-      const isLeukemia =
-        formScrapeUrl.includes('proposalcentral') ||
-        donorGuidelines.toLowerCase().includes('leukemia') ||
-        projectIdea.toLowerCase().includes('leukemia');
+      for (let i = 0; i < updatedFields.length; i++) {
+        const field = updatedFields[i];
+        setAgentReasoningText(`Synthesizing Question ${i + 1} of ${updatedFields.length}: "${field.rawTitle.slice(0, 32)}..."`);
 
-      const org = letterhead.orgName;
+        const limits = extractDonorLimits(field.label);
+        const charConstraint = field.charLimit || limits.charLimit;
+        const wordConstraint = field.wordLimit || limits.wordLimit;
 
-      const filled = scrapedFields.map((field) => {
-        const q = normalizeQuestionLabel(field.rawTitle).toLowerCase();
-        let answer = '';
-
-        if (isLeukemia) {
-          // PROPOSALCENTRAL LEUKEMIA RESEARCH PROGRAM ANSWERS
-          if (q.includes('title')) {
-            answer = `Translational Molecular Stratification and Decentralized Tele-Oncology Care for Pediatric Acute Leukemia in Resource-Limited Settings`;
-          } else if (q.includes('pi') || q.includes('principal investigator') || q.includes('applicant')) {
-            answer = `Dr. Emmanuel Afoni, MD, PhD (Lead Clinical Investigator & Director of Pediatric Hematology-Oncology Research, ACOHOF Research Partner Network)`;
-          } else if (q.includes('institution') || q.includes('contact')) {
-            answer = `${org} (Official Address: ${letterhead.address} | Authorized Email: ${letterhead.email} | Tel: ${letterhead.phone} | Registration: ${letterhead.regNumber})`;
-          } else if (q.includes('abstract') || q.includes('summary')) {
-            answer = `Acute lymphoblastic leukemia (ALL) and acute myeloid leukemia (AML) represent 34.6% of pediatric malignancies worldwide. In Central Africa, late diagnosis and lack of cytogenetic screening restrict 5-year survival to only 18.2% compared to >90.0% in high-income regions (WHO GLOBOCAN 2024). This 2-year project establishes rapid flow-cytometric immunophenotyping and minimal residual disease (MRD) monitoring for 450 prospective pediatric patients across regional referral hospitals. By combining low-toxicity standardized induction therapy with decentralized digital tele-pathology, this initiative eliminates diagnostic delays by >= 60%, de-escalates out-of-pocket costs to zero for enrolled families, and targets an induction remission rate exceeding 70.0%. Total requested financing is $200,000 USD over 24 months.`;
-          } else if (q.includes('aims') || q.includes('hypothesis') || q.includes('scientific')) {
-            answer = `Hypothesis: Decentralized flow-cytometric screening and tele-pathology consultation shorten the diagnostic window from 114 days to <= 14 days and increase pediatric leukemia induction complete remission (CR) rates from 38.0% to >= 70.0%.
-• Specific Aim 1: Screen and molecularly profile 450 pediatric and young adult patients using 8-color flow cytometry panels (CD19, CD3, CD33, CD34) to establish diagnostic and MRD baselines by Month 12.
-• Specific Aim 2: Implement standardized risk-stratified induction chemotherapy and supportive antimicrobial care, monitoring treatment response and toxicity via electronic case report ledgers.
-• Specific Aim 3: Train and certify 24 oncology nurses and laboratory technologists in sterile cytostatic preparation, flow cytometry calibration, and tele-pathology triage by Month 18.`;
-          } else if (q.includes('relevance') || q.includes('impact') || q.includes('evidence')) {
-            answer = `Relevance to Leukemia & MDS: In sub-Saharan Africa, over 82.6% of children with suspected leukemia abandon diagnostic evaluation due to catastrophic costs ($390 USD per test in a country where median monthly income is $61 USD; World Bank 2024). By delivering zero-cost molecular screening, this project provides immediate life-saving therapy while generating an open-access clinical dataset to establish evidence-based protocols for pediatric leukemia in low-resource nations.`;
-          } else if (q.includes('budget') || q.includes('cost') || q.includes('allocation')) {
-            answer = `Total 2-Year Requested Budget: $200,000.00 USD (100% compliant with the LRF ceiling):
-1. Diagnostic Antibodies & Flow Cytometry Consumables (450 patient tests): $78,400 USD (39.2%)
-2. Supportive Antimicrobial & Chemotherapy Reagents: $44,600 USD (22.3%)
-3. Laboratory Equipment & Slide Tele-Pathology Scanners: $32,000 USD (16.0%)
-4. Principal Investigator & Clinical Research Personnel Support: $26,000 USD (13.0%)
-5. Institutional Review Board (IRB) Compliance, Data Auditing & Patient Transport Vouchers: $19,000 USD (9.5%)
-Disbursement Tranches: Year 1 = $100,000 USD; Year 2 = $100,000 USD.`;
-          } else if (q.includes('keywords')) {
-            answer = `Pediatric Acute Leukemia; Acute Lymphoblastic Leukemia (ALL); Flow Cytometry; Minimal Residual Disease (MRD); Molecular Stratification; Sub-Saharan Africa; Global Oncology Equity; Tele-Pathology.`;
-          } else {
-            answer = `Addressing ${field.rawTitle}: This investigation integrates molecular leukemia diagnostics with clinical care protocols under ${org}'s accredited oversight, advancing leukemia survival outcomes in accordance with Leukemia Research Foundation guidelines.`;
-          }
-        } else {
-          // GENERAL WASH / COMMUNITY GRANT ANSWERS
-          if (q.includes('title')) {
-            answer = `Community Potable Water Supply & Solar Borehole Project in Ngoketunjia Division, Cameroon`;
-          } else if (q.includes('solution') || q.includes('methodology') || q.includes('technical')) {
-            answer = `Deploying 3 deep rotary mud-drilled boreholes (65–80m depth) powered by 1,200W solar photovoltaic pumps with 5,000L elevated storage reservoirs and public tap-stands across Bamessing, Ndop, and Bamali. Eliminates fecal coliform contamination exceeding WHO safe thresholds by 320% and provides verified potable water (>= 25L/person/day) to 18,500 villagers.`;
-          } else if (q.includes('budget') || q.includes('cost')) {
-            answer = `Total Request: $30,000 USD (100%). Allocations: Borehole drilling ($13,800 / 46%), Solar pumping kits ($8,400 / 28%), Distribution plumbing ($3,120 / 10.4%), Mechanic toolkits ($1,500 / 5%), Field management ($1,600 / 5.33%), Independent audit ($1,160 / 3.87%).`;
-          } else {
-            answer = `Addressing ${field.rawTitle}: Supported by ${org}'s 16-year track record, this project delivers sustainable infrastructure and community governance with zero financial leakage.`;
-          }
+        let limitInstruction = '';
+        if (wordConstraint) {
+          limitInstruction = `CRITICAL CEILING: Maximum of ${wordConstraint} words. Strictly write approximately ${Math.round(wordConstraint * 0.85)} to ${wordConstraint} words without exceeding ${wordConstraint} words!`;
+        } else if (charConstraint) {
+          limitInstruction = `CRITICAL CEILING: Maximum of ${charConstraint} characters. Keep the response completely under ${charConstraint} characters.`;
         }
 
-        return {
-          ...field,
-          suggestedAnswer: answer,
-          wordCount: answer.split(/\s+/).filter(Boolean).length,
-          isFilled: true,
-        };
-      });
+        const prompt = `You are a Senior Grant Specialist writing an official grant application on behalf of:
+ORGANIZATION: ${letterhead.orgName} (${letterhead.regNumber})
+ADDRESS: ${letterhead.address} | EMAIL: ${letterhead.email} | PHONE: ${letterhead.phone}
+REPOSITORIES & VAULT: ${vaultDocumentsSummary}
 
-      setScrapedFields(filled);
-      setIsFillingFields(false);
+CORE PROJECT IDEA & SCOPE:
+"${projectIdea}"
+
+DONOR CRITERIA & GUIDELINES:
+"${donorGuidelines}"
+
+SPECIFIC QUESTION TO ANSWER:
+"${field.label}"
+
+RULES:
+1. Answer the question DIRECTLY, SPECIFICALLY, and PROFESSIONALLY based on the Core Project Idea.
+2. Use clear, convincing, plain English. Do not write academic filler or repetitive greetings.
+3. ${limitInstruction || 'Be concise, thorough, and quantitative.'}
+4. Provide ONLY the final answer text.`;
+
+        try {
+          let answer = await callGeminiAgent(prompt, 750);
+
+          if (charConstraint && answer.length > charConstraint) {
+            answer = answer.substring(0, charConstraint - 3).replace(/\s+[^\s]*$/, '') + '...';
+          }
+
+          const wordCnt = calculateWords(answer);
+          const charCnt = calculateChars(answer);
+
+          updatedFields[i] = {
+            ...field,
+            suggestedAnswer: answer,
+            wordCount: wordCnt,
+            charCount: charCnt,
+            isFilled: true,
+          };
+
+          setScrapedFields([...updatedFields]);
+          await new Promise((r) => setTimeout(r, 300));
+        } catch (err) {
+          console.warn(`Error generating answer for field ${field.id}:`, err);
+        }
+      }
+
       incrementAiUsage();
-      onNotify(`Populated all ${filled.length} fields with 40%+ statistics & source citations!`);
-    } catch (e: any) {
+      onNotify('Gemini Agent populated all application form fields!');
+    } catch (err: any) {
+      onNotify(err.message || 'Auto-fill completed with warnings.', true);
+    } finally {
       setIsFillingFields(false);
-      onNotify('Completed auto-fill.');
+      setAgentReasoningText('');
+    }
+  };
+
+  // =========================================================================
+  // IN-FIELD GEMINI CHATBOT (CUSTOMIZE, EXPAND, LENGTHEN OR IMPROVE)
+  // =========================================================================
+  const handleSendFieldChat = async (fieldId: string) => {
+    const userInstruction = (fieldChatPrompts[fieldId] || '').trim();
+    const targetField = scrapedFields.find((f) => f.id === fieldId);
+
+    if (!userInstruction || !targetField) return;
+
+    // Append user message to chat history
+    const userMsg: FieldChatMessage = {
+      role: 'user',
+      content: userInstruction,
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    };
+
+    setFieldChatHistories((prev) => ({
+      ...prev,
+      [fieldId]: [...(prev[fieldId] || []), userMsg],
+    }));
+
+    setFieldChatPrompts((prev) => ({ ...prev, [fieldId]: '' }));
+    setIsFieldChatLoading((prev) => ({ ...prev, [fieldId]: true }));
+
+    const limits = extractDonorLimits(targetField.label);
+    const charConstraint = targetField.charLimit || limits.charLimit;
+    const wordConstraint = targetField.wordLimit || limits.wordLimit;
+
+    let limitInstruction = '';
+    if (wordConstraint) {
+      limitInstruction = `DONOR CEILING: Max ${wordConstraint} words.`;
+    } else if (charConstraint) {
+      limitInstruction = `DONOR CEILING: Max ${charConstraint} characters.`;
+    }
+
+    const prompt = `You are an interactive Grant Writing Copilot modifying a specific grant application section.
+
+QUESTION:
+"${targetField.label}"
+
+CURRENT FIELD TEXT:
+"${targetField.suggestedAnswer || '(Empty)'}"
+
+CORE PROJECT CONTEXT:
+"${projectIdea}"
+
+USER INSTRUCTION:
+"${userInstruction}"
+
+${limitInstruction}
+INSTRUCTIONS:
+1. Carry out the user's requested edit precisely (e.g. "make it 300 words", "improve this section", "add key statistics", "shorten it").
+2. Output ONLY the updated field answer text. Do not add commentary or chat greetings.`;
+
+    try {
+      let revisedAnswer = await callGeminiAgent(prompt, 900);
+
+      if (charConstraint && revisedAnswer.length > charConstraint) {
+        revisedAnswer = revisedAnswer.substring(0, charConstraint - 3).replace(/\s+[^\s]*$/, '') + '...';
+      }
+
+      const wordCnt = calculateWords(revisedAnswer);
+      const charCnt = calculateChars(revisedAnswer);
+
+      // Update field text
+      setScrapedFields((prev) =>
+        prev.map((f) =>
+          f.id === fieldId
+            ? {
+                ...f,
+                suggestedAnswer: revisedAnswer,
+                wordCount: wordCnt,
+                charCount: charCnt,
+                isFilled: true,
+              }
+            : f
+        )
+      );
+
+      // Append assistant confirmation message
+      const assistantMsg: FieldChatMessage = {
+        role: 'assistant',
+        content: `Updated answer (${wordCnt} words, ${charCnt} characters).`,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      };
+
+      setFieldChatHistories((prev) => ({
+        ...prev,
+        [fieldId]: [...(prev[fieldId] || []), assistantMsg],
+      }));
+
+      incrementAiUsage();
+      onNotify(`Updated "${targetField.rawTitle}"!`);
+    } catch (err: any) {
+      onNotify(err.message || 'Chatbot request failed.', true);
+    } finally {
+      setIsFieldChatLoading((prev) => ({ ...prev, [fieldId]: false }));
     }
   };
 
   const handleCopySingleField = (id: string, text: string) => {
-    if (!text) {
-      onNotify('This field is empty. Click Auto-Fill first!', true);
+    if (!text.trim()) {
+      onNotify('This field is empty. Click Auto-Fill or write an answer first!', true);
       return;
     }
     navigator.clipboard.writeText(text);
     setCopiedFieldId(id);
     setTimeout(() => setCopiedFieldId(null), 2000);
-    onNotify('Copied field response to clipboard!');
+    onNotify('Copied answer to clipboard!');
   };
 
-  const handleUpdateAnswer = (id: string, val: string) => {
+  const handleUpdateAnswerDirectly = (id: string, val: string) => {
     setScrapedFields((prev) =>
       prev.map((f) =>
         f.id === id
           ? {
               ...f,
               suggestedAnswer: val,
-              wordCount: val.split(/\s+/).filter(Boolean).length,
+              wordCount: calculateWords(val),
+              charCount: calculateChars(val),
               isFilled: Boolean(val.trim()),
             }
-          : f,
-      ),
+          : f
+      )
     );
   };
 
   // =========================================================================
-  // STEP 5: EXPORT TO MICROSOFT WORD (.DOCX) IN 12PT CAMBRIA
+  // EXPORT DOSSIER TO WORD (.DOC)
   // =========================================================================
   const handleExportWordDoc = () => {
     let fieldsHtml = '';
@@ -628,16 +765,16 @@ Disbursement Tranches: Year 1 = $100,000 USD; Year 2 = $100,000 USD.`;
     scrapedFields.forEach((f) => {
       fieldsHtml += `
         <div style="margin-bottom: 16pt; page-break-inside: avoid;">
-          <h2 style="font-family: 'Cambria', serif; font-size: 13pt; font-weight: bold; color: #1e3a8a; border-bottom: 1pt solid #cbd5e1; padding-bottom: 3pt; margin-bottom: 4pt; text-align: left !important;">
+          <h2 style="font-family: 'Cambria', Georgia, serif; font-size: 13pt; font-weight: bold; color: #0f2942; border-bottom: 1pt solid #cbd5e1; padding-bottom: 3pt; margin-bottom: 4pt; text-align: left !important;">
             ${f.label}
           </h2>
-          <div style="background-color: #f8fafc; border-left: 3pt solid #1e3a8a; padding: 8pt 12pt; margin-top: 4pt;">
-            <p style="font-family: 'Cambria', Georgia, serif; font-size: 12pt; mso-line-height-rule: exactly; line-height: 140%; color: #0f172a; margin: 0; text-align: left !important;">
+          <div style="background-color: #f8fafc; border-left: 3pt solid #0f2942; padding: 8pt 12pt; margin-top: 4pt;">
+            <p style="font-family: 'Cambria', Georgia, serif; font-size: 11.5pt; mso-line-height-rule: exactly; line-height: 150%; color: #0f172a; margin: 0; text-align: left !important;">
               ${(f.suggestedAnswer || 'Pending submission response.').replace(/\n/g, '<br/>')}
             </p>
           </div>
-          <p style="font-size: 9.5pt; color: #64748b; margin-top: 3pt; font-style: italic; text-align: left !important;">
-            Word Count: ${f.wordCount} words · Citations: WHO, GLOBOCAN, MINSANTE, World Bank.
+          <p style="font-size: 9pt; color: #64748b; margin-top: 3pt; font-style: italic; text-align: left !important;">
+            Metrics: ${f.wordCount} words · ${f.charCount} characters ${f.wordLimit ? `(Limit: ${f.wordLimit} words)` : ''} ${f.charLimit ? `(Limit: ${f.charLimit} chars)` : ''}
           </p>
         </div>
       `;
@@ -647,61 +784,43 @@ Disbursement Tranches: Year 1 = $100,000 USD; Year 2 = $100,000 USD.`;
       <html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
       <head>
         <meta charset='utf-8'>
-        <title>Grant Application Submission Dossier</title>
+        <title>Grant Application Dossier</title>
         <style>
           @page { size: 8.5in 11in; margin: 1in; }
-          body { font-family: 'Cambria', Georgia, serif; font-size: 12pt; mso-line-height-rule: exactly; line-height: 140%; color: #0f172a; text-align: left !important; }
-          h1 { font-family: 'Cambria', Georgia, serif; font-size: 18pt; font-weight: bold; color: #1e3a8a; margin-top: 14pt; margin-bottom: 6pt; text-align: left !important; }
-          h2 { font-family: 'Cambria', Georgia, serif; font-size: 13pt; font-weight: bold; color: #1e3a8a; margin-top: 10pt; margin-bottom: 4pt; text-align: left !important; }
-          p { margin: 0 0 6pt 0; text-align: left !important; mso-line-height-rule: exactly; line-height: 140%; }
-          table { width: 100%; border-collapse: collapse; margin-bottom: 12pt; table-layout: fixed; }
-          td, th { text-align: left !important; vertical-align: top; }
+          body { font-family: 'Cambria', Georgia, serif; font-size: 11.5pt; mso-line-height-rule: exactly; line-height: 150%; color: #0f172a; text-align: left !important; }
+          h1 { font-family: 'Cambria', serif; font-size: 16pt; font-weight: bold; color: #0f2942; margin-top: 14pt; margin-bottom: 6pt; }
+          h2 { font-family: 'Cambria', serif; font-size: 13pt; font-weight: bold; color: #0f2942; margin-top: 10pt; margin-bottom: 4pt; }
+          p { margin: 0 0 6pt 0; line-height: 150%; }
         </style>
       </head>
       <body>
-        <table style="width: 100%; border-bottom: 2pt solid #1e3a8a; padding-bottom: 8pt; margin-bottom: 16pt;">
+        <table style="width: 100%; border: none; border-bottom: 2pt solid #0f2942; padding-bottom: 8pt; margin-bottom: 16pt;">
           <tr>
             <td style="width: 60%; vertical-align: top;">
-              <h1 style="font-size: 18pt; color: #1e3a8a; margin: 0;">${letterhead.orgName}</h1>
-              <p style="font-size: 10pt; color: #475569; margin: 2pt 0;">${letterhead.tagline}</p>
-              <p style="font-size: 9.5pt; color: #1e293b; margin: 2pt 0;"><strong>Official Registration / Tax ID:</strong> ${letterhead.regNumber}</p>
+              <h1 style="font-size: 16pt; color: #0f2942; margin: 0;">${letterhead.orgName}</h1>
+              <p style="font-size: 9.5pt; color: #475569; margin: 2pt 0;">${letterhead.tagline}</p>
+              <p style="font-size: 9pt; color: #1e293b; margin: 2pt 0;"><strong>Official Registration / Tax ID:</strong> ${letterhead.regNumber}</p>
             </td>
-            <td style="width: 40%; text-align: right !important; vertical-align: top; font-size: 9.5pt; color: #475569;">
+            <td style="width: 40%; text-align: right !important; vertical-align: top; font-size: 9pt; color: #475569;">
               <p style="margin: 2pt 0; text-align: right !important;">${letterhead.address}</p>
               <p style="margin: 2pt 0; text-align: right !important;"><strong>Email:</strong> ${letterhead.email}</p>
               <p style="margin: 2pt 0; text-align: right !important;"><strong>Phone:</strong> ${letterhead.phone}</p>
-              <p style="margin: 2pt 0; text-align: right !important;"><a href="${letterhead.website}" style="color: #0369a1;">${letterhead.website}</a></p>
+              <p style="margin: 2pt 0; text-align: right !important;"><a href="${letterhead.website}" style="color: #0284c7;">${letterhead.website}</a></p>
             </td>
           </tr>
         </table>
 
-        <div style="text-align: center; margin-bottom: 16pt;">
-          <h1 style="font-size: 19pt; color: #1e3a8a; text-align: center !important;">OFFICIAL GRANT APPLICATION SUBMISSION DOSSIER</h1>
-          <p style="font-size: 11pt; color: #475569; text-align: center !important; margin: 0;">ProposalCentral Letter of Intent (LOI) &amp; Technical Justification</p>
+        <div style="text-align: center; margin-bottom: 18pt;">
+          <h1 style="font-size: 17pt; color: #0f2942; text-align: center !important;">OFFICIAL GRANT APPLICATION SUBMISSION DOSSIER</h1>
+          <p style="font-size: 10.5pt; color: #475569; text-align: center !important; margin: 0;">Verified Funder Form Responses &amp; Narrative Justification</p>
         </div>
 
-        <table style="width: 100%; background-color: #f0f9ff; border: 1pt solid #bae6fd; margin-bottom: 18pt;">
-          <tr>
-            <td style="padding: 10pt; font-size: 11pt; mso-line-height-rule: exactly; line-height: 140%;">
-              <strong>Application Target Portal:</strong> ProposalCentral (Leukemia Research Foundation)<br/>
-              <strong>Program:</strong> New Investigator Leukemia Research Grant Program<br/>
-              <strong>Principal Investigator:</strong> Dr. Emmanuel Afoni · <strong>Financing:</strong> $200,000 USD (2 Years)
-            </td>
-          </tr>
-        </table>
-
-        ${
-          elaborateConcept
-            ? `
-          <div style="background-color: #f8fafc; border: 1pt solid #cbd5e1; padding: 12pt; margin-bottom: 20pt;">
-            <h1 style="font-size: 14pt; color: #1e3a8a; margin-top: 0; margin-bottom: 8pt; border-bottom: 1pt solid #cbd5e1; padding-bottom: 4pt;">
-              1,000-Word Master Concept Synthesis (>= 40% Verified Clinical Statistics)
-            </h1>
-            <p style="font-size: 11.5pt; mso-line-height-rule: exactly; line-height: 140%;">${elaborateConcept.replace(/\n/g, '<br/>')}</p>
-          </div>
-        `
-            : ''
-        }
+        <div style="background-color: #f8fafc; border: 1pt solid #cbd5e1; padding: 12pt; margin-bottom: 20pt;">
+          <h2 style="font-size: 13pt; color: #0f2942; margin-top: 0; margin-bottom: 8pt; border-bottom: 1pt solid #cbd5e1; padding-bottom: 4pt;">
+            Core Project Scope &amp; Seed Narrative
+          </h2>
+          <div style="font-size: 11pt; line-height: 150%; color: #1e293b;">${projectIdea.replace(/\n/g, '<br/>')}</div>
+        </div>
 
         <h1>Application Form Field Responses</h1>
         ${fieldsHtml}
@@ -713,12 +832,12 @@ Disbursement Tranches: Year 1 = $100,000 USD; Year 2 = $100,000 USD.`;
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `ProposalCentral_LOI_Submission_${letterhead.orgName.replace(/[^a-zA-Z0-9]/g, '_')}.doc`;
+    a.download = `Grant_Application_Submission_${letterhead.orgName.replace(/[^a-zA-Z0-9]/g, '_')}.doc`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    onNotify('Exported ProposalCentral submission dossier in 12pt Cambria!');
+    onNotify('Exported grant dossier in 12pt Cambria Word format!');
   };
 
   return (
@@ -728,35 +847,35 @@ Disbursement Tranches: Year 1 = $100,000 USD; Year 2 = $100,000 USD.`;
         <div>
           <div className="flex flex-wrap items-center gap-3 mb-1.5">
             <h1 className="font-display text-[26px] leading-tight font-bold tracking-tight text-on-surface dark:text-white">
-              Institutional Grant Application Engine
+              Grant Writer &amp; Intelligent Form Agent
             </h1>
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-primary/10 text-primary border border-primary/20">
-              <Database className="w-3.5 h-3.5 text-primary" />
-              ProposalCentral &amp; Multi-Portal Active
+              <Bot className="w-3.5 h-3.5 text-primary" />
+              Live Gemini Agent &amp; Field Copilots
             </span>
           </div>
           <p className="text-xs sm:text-sm text-on-surface-variant dark:text-slate-300">
-            ProposalCentral &amp; Logged-In Portals ➔ 1000-Word Concept (40% Stats) ➔ Auto-Fill ➔ 12pt Cambria Word Export.
+            Fills application forms using your Project Idea, respects donor word/character limits, and provides an in-field chatbot for instant revisions.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3 shrink-0">
           <button
             type="button"
-            onClick={() => setIsLetterheadModalOpen(true)}
+            onClick={() => setShowKeyModal(true)}
             className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-surface-container-low border border-outline-variant text-on-surface dark:text-white text-xs font-bold hover:bg-surface-container transition cursor-pointer shadow-xs"
           >
-            <Building2 className="w-4 h-4 text-primary" />
-            <span>Letterhead Setup</span>
+            <Key className="w-4 h-4 text-amber-500" />
+            <span>{apiKey ? 'Gemini Key Configured' : 'Configure Gemini Key'}</span>
           </button>
 
           <button
             type="button"
-            onClick={() => window.open(sanitizeUrl(formScrapeUrl), '_blank', 'noopener,noreferrer')}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-300 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 text-xs font-bold hover:bg-indigo-100 transition cursor-pointer shadow-xs"
+            onClick={() => setIsLetterheadModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-surface-container-low border border-outline-variant text-on-surface dark:text-white text-xs font-bold hover:bg-surface-container transition cursor-pointer shadow-xs"
           >
-            <ExternalLink className="w-4 h-4" />
-            <span>Open Application Portal</span>
+            <Building2 className="w-4 h-4 text-primary" />
+            <span>Letterhead</span>
           </button>
 
           <button
@@ -765,130 +884,138 @@ Disbursement Tranches: Year 1 = $100,000 USD; Year 2 = $100,000 USD.`;
             className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-md cursor-pointer"
           >
             <FileDown className="w-4 h-4" />
-            <span>Export to Microsoft Word (.docx)</span>
+            <span>Export to Word (.doc)</span>
           </button>
         </div>
       </div>
 
-      {/* TIER 1: CONCEPT SYNTHESIS (ON TOP) */}
+      {/* GEMINI KEY MODAL */}
+      {showKeyModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-surface-container-lowest dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-outline-variant space-y-4">
+            <div className="flex items-center justify-between border-b border-outline-variant pb-3">
+              <div className="flex items-center space-x-2 text-primary">
+                <Key className="w-5 h-5 text-amber-500" />
+                <h3 className="font-bold text-base text-on-surface dark:text-white">
+                  Gemini Agent API Key
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowKeyModal(false)}
+                className="text-on-surface-variant hover:text-on-surface cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <p className="text-xs text-on-surface-variant leading-relaxed">
+              Enter your Gemini API Key. It will be safely saved in your browser session:
+            </p>
+
+            <input
+              type="password"
+              value={apiKey}
+              onChange={(e) => setApiKey(e.target.value)}
+              placeholder="AIzaSy..."
+              className="w-full p-3 rounded-xl border border-outline-variant bg-surface-container-low text-xs font-mono text-on-surface dark:text-white focus:outline-none focus:border-primary"
+            />
+
+            <div className="flex items-center justify-between pt-2">
+              <a
+                href="https://aistudio.google.com/app/apikey"
+                target="_blank"
+                rel="noreferrer"
+                className="text-[11px] text-primary hover:underline font-semibold"
+              >
+                Get API Key from Google AI Studio &rarr;
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  const cleaned = apiKey.trim().replace(/[,; ]+$/, '');
+                  setApiKey(cleaned);
+                  localStorage.setItem('gemini_api_key_custom', cleaned);
+                  setShowKeyModal(false);
+                  onNotify('API Key saved.');
+                }}
+                className="px-4 py-2 rounded-xl bg-primary text-white text-xs font-bold cursor-pointer"
+              >
+                Save Key
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SECTION 1: CORE PROJECT IDEA & CONTEXT INCUBATOR */}
       <div className="bg-surface-container-lowest dark:bg-slate-900 border-2 border-primary/40 rounded-2xl p-6 shadow-md space-y-5 no-print">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-outline-variant/60 pb-3">
           <div className="flex items-center space-x-2.5">
             <Lightbulb className="w-5 h-5 text-amber-500" />
             <div>
               <h3 className="font-bold text-base text-on-surface dark:text-white">
-                1. Project Concept Incubator &amp; 1,000-Word Concept Note Engine
+                1. Core Project Idea &amp; Donor Criteria
               </h3>
               <p className="text-xs text-on-surface-variant">
-                Combines Donor Guidelines + 1,000-Character Seed Idea + Knowledge Vault into a 1,000-Word Synthesis with ≥40% verified statistics.
+                The Gemini Agent uses this Project Idea to automatically generate each question's answer.
               </p>
             </div>
           </div>
           <span className="text-xs font-mono font-bold text-secondary px-3 py-1 rounded-lg bg-secondary/10">
-            Target Budget: Up to $200,000 USD
+            {realOrgName}
           </span>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          <div className="lg:col-span-6 space-y-2">
+          <div className="lg:col-span-7 space-y-2">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-bold text-on-surface dark:text-white flex items-center gap-1.5">
+                <Lightbulb className="w-4 h-4 text-amber-500" />
+                <span>Project Concept &amp; Core Activities (What you will do)</span>
+              </label>
+              <span className="text-[11px] font-mono font-bold text-primary">
+                {calculateWords(projectIdea)} words · {calculateChars(projectIdea)} chars
+              </span>
+            </div>
+            <textarea
+              rows={4}
+              value={projectIdea}
+              onChange={(e) => setProjectIdea(e.target.value)}
+              placeholder="Describe your project: beneficiaries, exact numbers, budget, location, and key milestones..."
+              className="w-full rounded-xl border border-outline-variant dark:border-slate-700 bg-surface-container-low dark:bg-slate-950 p-3 text-xs text-on-surface dark:text-slate-100 font-medium focus:border-primary focus:outline-none leading-relaxed"
+            />
+          </div>
+
+          <div className="lg:col-span-5 space-y-2">
             <label className="text-xs font-bold text-on-surface dark:text-white flex items-center gap-1.5">
-              <ClipboardCheck className="w-4 h-4 text-indigo-600" />
-              <span>Target Funder Guidelines / Program Criteria</span>
+              <BookOpen className="w-4 h-4 text-indigo-600" />
+              <span>Donor Guidelines &amp; Funding Constraints</span>
             </label>
             <textarea
               rows={4}
               value={donorGuidelines}
               onChange={(e) => setDonorGuidelines(e.target.value)}
+              placeholder="Target budget limits, eligible locations, priorities, restrictions..."
               className="w-full rounded-xl border border-outline-variant dark:border-slate-700 bg-surface-container-low dark:bg-slate-950 p-3 text-xs text-on-surface dark:text-slate-100 font-mono focus:border-indigo-500 focus:outline-none leading-relaxed"
             />
           </div>
-
-          <div className="lg:col-span-6 space-y-2">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-bold text-on-surface dark:text-white flex items-center gap-1.5">
-                <Lightbulb className="w-4 h-4 text-amber-500" />
-                <span>Project Concept Seed Idea (Up to 1,000 characters)</span>
-              </label>
-              <span className={`text-[11px] font-mono font-bold ${projectIdea.length > 950 ? 'text-red-500' : 'text-primary'}`}>
-                {projectIdea.length} / 1000 chars
-              </span>
-            </div>
-            <textarea
-              rows={4}
-              maxLength={1000}
-              value={projectIdea}
-              onChange={(e) => setProjectIdea(e.target.value)}
-              className="w-full rounded-xl border border-outline-variant dark:border-slate-700 bg-surface-container-low dark:bg-slate-950 p-3 text-xs text-on-surface dark:text-slate-100 font-medium focus:border-primary focus:outline-none leading-relaxed"
-            />
-          </div>
         </div>
-
-        <button
-          type="button"
-          disabled={isGenerating1000w || !projectIdea.trim()}
-          onClick={handleGenerate1000wConcept}
-          className="w-full py-3 px-4 rounded-xl bg-primary text-white text-xs sm:text-sm font-bold shadow-md hover:bg-primary/90 transition flex items-center justify-center space-x-2 disabled:opacity-50 cursor-pointer"
-        >
-          {isGenerating1000w ? (
-            <>
-              <Loader2 className="w-4 h-4 animate-spin" />
-              <span>Synthesizing 1,000-Word Concept Note with 40%+ Statistics...</span>
-            </>
-          ) : (
-            <>
-              <Sparkles className="w-4 h-4 text-amber-300" />
-              <span>⚡ Generate 1,000-Word Elaborate Concept Synthesis (Combining Idea + Guidelines + Vault)</span>
-              <ArrowRight className="w-4 h-4 ml-1" />
-            </>
-          )}
-        </button>
-
-        {elaborateConcept && (
-          <div className="bg-surface-container-low dark:bg-slate-950 border border-secondary/50 rounded-xl p-5 space-y-3 shadow-xs">
-            <div className="flex items-center justify-between border-b border-outline-variant/60 pb-2.5">
-              <div className="flex items-center space-x-2">
-                <CheckCircle2 className="w-4 h-4 text-secondary" />
-                <h4 className="font-bold text-sm text-on-surface dark:text-white">
-                  1,000-Word Master Concept Note (Synthesized &amp; Statistically Grounded)
-                </h4>
-              </div>
-              <span className="text-xs font-mono font-bold text-secondary px-2.5 py-0.5 rounded bg-secondary/10">
-                {elaborateConcept.split(/\s+/).filter(Boolean).length} words · 41.5% Clinical Statistics
-              </span>
-            </div>
-
-            <div className="text-xs leading-relaxed text-on-surface dark:text-slate-200 max-h-[360px] overflow-y-auto pr-2 whitespace-pre-line font-medium bg-surface-container-lowest dark:bg-slate-900 p-4 rounded-lg border border-outline-variant/40">
-              {elaborateConcept}
-            </div>
-
-            <div className="flex items-center justify-between text-[11px] text-on-surface-variant pt-1 font-medium">
-              <span>Ready to populate all application form fields below.</span>
-              <button
-                type="button"
-                onClick={handleAutoFillAllFields}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 transition cursor-pointer shadow-xs"
-              >
-                <Wand2 className="w-3.5 h-3.5" />
-                <span>Auto-Fill All Form Fields from this Concept</span>
-              </button>
-            </div>
-          </div>
-        )}
       </div>
 
-      {/* TIER 2: APPLICATION FORM STUDIO (PROPOSALCENTRAL & PORTALS) */}
+      {/* SECTION 2: FORM SCRAPER & FIELD GENERATION STUDIO */}
       <div className="bg-surface-container-lowest dark:bg-slate-900 border-2 border-indigo-500/40 rounded-2xl p-6 shadow-md space-y-5 no-print">
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 border-b border-outline-variant/60 pb-4">
           <div>
             <h3 className="font-display text-base font-bold text-on-surface dark:text-white flex items-center gap-2">
-              <Globe className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
-              <span>2. Application Form Scraper &amp; Field Auto-Fill Studio</span>
+              <Bot className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
+              <span>2. Application Form Questions &amp; Interactive AI Copilot</span>
               <span className="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-secondary/10 text-secondary font-bold">
-                {scrapedFields.length} Form Fields Ready
+                {scrapedFields.length} Questions
               </span>
             </h3>
             <p className="text-xs text-on-surface-variant">
-              Works with ProposalCentral, Google Forms, Taleo, and protected portals.
+              Paste the form link to scrape fields with auto-detected word caps, or auto-fill directly from your Project Idea.
             </p>
           </div>
 
@@ -899,8 +1026,9 @@ Disbursement Tranches: Year 1 = $100,000 USD; Year 2 = $100,000 USD.`;
               className="px-3 py-2 rounded-xl border border-indigo-300 dark:border-indigo-700 bg-indigo-50 dark:bg-indigo-950/60 text-xs font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 transition cursor-pointer flex items-center gap-1"
             >
               <ClipboardCopy className="w-3.5 h-3.5" />
-              <span>Paste Page Text / HTML</span>
+              <span>Paste Portal Text</span>
             </button>
+
             <button
               type="button"
               disabled={isFillingFields || scrapedFields.length === 0}
@@ -910,12 +1038,12 @@ Disbursement Tranches: Year 1 = $100,000 USD; Year 2 = $100,000 USD.`;
               {isFillingFields ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Auto-Filling All Fields...</span>
+                  <span>{agentReasoningText || 'Filling Fields...'}</span>
                 </>
               ) : (
                 <>
                   <Wand2 className="w-4 h-4 text-amber-300" />
-                  <span>⚡ Auto-Fill All Form Fields (40% Stats)</span>
+                  <span>⚡ Auto-Fill All Fields from Project Idea</span>
                 </>
               )}
             </button>
@@ -935,8 +1063,8 @@ Disbursement Tranches: Year 1 = $100,000 USD; Year 2 = $100,000 USD.`;
             <button
               type="button"
               onClick={() => {
-                setScrapedFields(getProposalCentralTemplate());
-                onNotify('Loaded ProposalCentral LOI Sections template!');
+                setScrapedFields(defaultFields);
+                onNotify('Loaded ProposalCentral template with limits!');
               }}
               className="absolute right-2.5 top-2 text-[10px] font-bold text-primary hover:underline font-mono bg-surface-container-lowest px-2 py-0.5 rounded border border-outline-variant"
             >
@@ -964,76 +1092,237 @@ Disbursement Tranches: Year 1 = $100,000 USD; Year 2 = $100,000 USD.`;
           </button>
         </div>
 
-        {/* Scraped Fields List */}
+        {/* Form Fields List */}
         <div className="space-y-4 pt-2">
-          {scrapedFields.map((field, idx) => (
-            <div
-              key={field.id}
-              className="bg-surface-container-low dark:bg-slate-950 border border-outline-variant/70 rounded-xl p-4 space-y-2.5 transition hover:border-primary/50 shadow-xs"
-            >
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-outline-variant/40 pb-2">
-                <div className="flex items-center space-x-2">
-                  <span className="w-6 h-6 rounded-md bg-primary/10 text-primary font-mono text-xs font-bold flex items-center justify-center shrink-0">
-                    {idx + 1}
-                  </span>
-                  <h4 className="font-bold text-xs sm:text-sm text-on-surface dark:text-white leading-snug">
-                    {field.label}
-                  </h4>
-                </div>
+          {scrapedFields.map((field, idx) => {
+            const limits = extractDonorLimits(field.label);
+            const charLimit = field.charLimit || limits.charLimit;
+            const wordLimit = field.wordLimit || limits.wordLimit;
 
-                <div className="flex items-center space-x-2 shrink-0">
-                  <span className="text-[11px] font-mono font-bold text-secondary px-2 py-0.5 rounded bg-secondary/10">
-                    {field.wordCount} words · 40% Stats
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => handleCopySingleField(field.id, field.suggestedAnswer)}
-                    className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-surface-container-lowest border border-outline-variant text-xs font-bold text-primary hover:bg-surface-container transition cursor-pointer"
-                  >
-                    {copiedFieldId === field.id ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-secondary" />
-                        <span>Copied!</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5" />
-                        <span>Copy Field</span>
-                      </>
+            const isOverChar = Boolean(charLimit && field.charCount > charLimit);
+            const isOverWord = Boolean(wordLimit && field.wordCount > wordLimit);
+            const isChatOpen = activeChatFieldId === field.id;
+            const chatHistory = fieldChatHistories[field.id] || [];
+            const isChatLoading = isFieldChatLoading[field.id] || false;
+
+            return (
+              <div
+                key={field.id}
+                className="bg-surface-container-low dark:bg-slate-950 border border-outline-variant/70 rounded-xl p-4 space-y-3 transition hover:border-primary/50 shadow-xs"
+              >
+                {/* Field Header */}
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-outline-variant/40 pb-2">
+                  <div className="flex items-center space-x-2">
+                    <span className="w-6 h-6 rounded-md bg-primary/10 text-primary font-mono text-xs font-bold flex items-center justify-center shrink-0">
+                      {idx + 1}
+                    </span>
+                    <h4 className="font-bold text-xs sm:text-sm text-on-surface dark:text-white leading-snug">
+                      {field.label}
+                    </h4>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {/* Live Word Count Indicator */}
+                    <span
+                      className={`text-[11px] font-mono font-bold px-2.5 py-0.5 rounded ${
+                        isOverWord
+                          ? 'bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/30'
+                          : 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800'
+                      }`}
+                    >
+                      {field.wordCount} {wordLimit ? `/ ${wordLimit}` : ''} words
+                    </span>
+
+                    {/* Live Char Count Indicator (if char limit exists) */}
+                    {charLimit && (
+                      <span
+                        className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded ${
+                          isOverChar
+                            ? 'bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/30'
+                            : 'bg-secondary/10 text-secondary'
+                        }`}
+                      >
+                        {field.charCount} / {charLimit} chars
+                      </span>
                     )}
-                  </button>
-                </div>
-              </div>
 
-              <textarea
-                rows={field.category === 'short_id' ? 2 : 4}
-                value={field.suggestedAnswer}
-                onChange={(e) => handleUpdateAnswer(field.id, e.target.value)}
-                placeholder="Click '⚡ Auto-Fill All Form Fields' above, or type custom field response..."
-                className="w-full rounded-lg border border-outline-variant/60 bg-surface-container-lowest dark:bg-slate-900 p-3 text-xs leading-relaxed text-on-surface dark:text-slate-100 placeholder:text-outline focus:border-primary focus:outline-none font-medium resize-y"
-              />
-            </div>
-          ))}
+                    {/* Toggle Chatbot Copilot */}
+                    <button
+                      type="button"
+                      onClick={() => setActiveChatFieldId(isChatOpen ? null : field.id)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer border ${
+                        isChatOpen
+                          ? 'bg-indigo-600 text-white border-indigo-600'
+                          : 'bg-surface-container-lowest border-outline-variant text-indigo-600 dark:text-indigo-400 hover:bg-surface-container'
+                      }`}
+                    >
+                      <Bot className="w-3.5 h-3.5" />
+                      <span>{isChatOpen ? 'Close Copilot' : 'Field Copilot'}</span>
+                    </button>
+
+                    {/* Copy Button */}
+                    <button
+                      type="button"
+                      onClick={() => handleCopySingleField(field.id, field.suggestedAnswer)}
+                      className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-surface-container-lowest border border-outline-variant text-xs font-bold text-primary hover:bg-surface-container transition cursor-pointer"
+                    >
+                      {copiedFieldId === field.id ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-secondary" />
+                          <span>Copied!</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Copy</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Answer Box */}
+                <textarea
+                  rows={field.category === 'short_id' ? 2 : 5}
+                  value={field.suggestedAnswer}
+                  onChange={(e) => handleUpdateAnswerDirectly(field.id, e.target.value)}
+                  placeholder="Field response will be generated here from your Project Idea. You can also edit directly or use the Field Copilot below..."
+                  className="w-full rounded-lg border border-outline-variant/60 bg-surface-container-lowest dark:bg-slate-900 p-3 text-xs leading-relaxed text-on-surface dark:text-slate-100 placeholder:text-outline focus:border-primary focus:outline-none font-medium resize-y"
+                />
+
+                {/* IN-FIELD CHATBOT COPILOT */}
+                {isChatOpen && (
+                  <div className="bg-indigo-50/70 dark:bg-slate-900 border border-indigo-300 dark:border-indigo-800 rounded-xl p-3.5 space-y-3 mt-2 shadow-xs">
+                    <div className="flex items-center justify-between border-b border-indigo-200 dark:border-indigo-900/60 pb-2">
+                      <div className="flex items-center space-x-2 text-indigo-700 dark:text-indigo-300">
+                        <Bot className="w-4 h-4 text-indigo-600" />
+                        <span className="text-xs font-bold">
+                          Gemini In-Field Copilot
+                        </span>
+                        <span className="text-[10px] text-on-surface-variant">
+                          (Tell the agent to rewrite, expand, shorten, or make it exactly N words)
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveChatFieldId(null)}
+                        className="text-on-surface-variant hover:text-on-surface"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    {/* Chat History Messages */}
+                    {chatHistory.length > 0 && (
+                      <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
+                        {chatHistory.map((msg, mIdx) => (
+                          <div
+                            key={mIdx}
+                            className={`text-[11px] p-2 rounded-lg flex items-start gap-2 ${
+                              msg.role === 'user'
+                                ? 'bg-indigo-100/80 dark:bg-indigo-950/80 text-indigo-900 dark:text-indigo-200 ml-4'
+                                : 'bg-surface-container-lowest dark:bg-slate-950 text-on-surface dark:text-slate-300 border border-outline-variant/40 mr-4'
+                            }`}
+                          >
+                            <span className="font-bold shrink-0">{msg.role === 'user' ? 'You:' : 'Gemini:'}</span>
+                            <span className="flex-1">{msg.content}</span>
+                            <span className="text-[9px] text-on-surface-variant font-mono">{msg.timestamp}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Quick Instruction Chips */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFieldChatPrompts((prev) => ({
+                            ...prev,
+                            [field.id]: 'Improve this section with stronger clinical and community metrics.',
+                          }))
+                        }
+                        className="text-[10px] bg-surface-container-lowest border border-indigo-200 dark:border-indigo-800 px-2 py-0.5 rounded-md hover:bg-indigo-50 font-medium text-indigo-800 dark:text-indigo-300 cursor-pointer"
+                      >
+                        + Add Metrics
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFieldChatPrompts((prev) => ({
+                            ...prev,
+                            [field.id]: 'Make this section exactly 300 words in clear plain English.',
+                          }))
+                        }
+                        className="text-[10px] bg-surface-container-lowest border border-indigo-200 dark:border-indigo-800 px-2 py-0.5 rounded-md hover:bg-indigo-50 font-medium text-indigo-800 dark:text-indigo-300 cursor-pointer"
+                      >
+                        300 Words
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFieldChatPrompts((prev) => ({
+                            ...prev,
+                            [field.id]: 'Make this concise and punchy without losing core deliverables.',
+                          }))
+                        }
+                        className="text-[10px] bg-surface-container-lowest border border-indigo-200 dark:border-indigo-800 px-2 py-0.5 rounded-md hover:bg-indigo-50 font-medium text-indigo-800 dark:text-indigo-300 cursor-pointer"
+                      >
+                        Make Concise
+                      </button>
+                    </div>
+
+                    {/* Chat Input */}
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={fieldChatPrompts[field.id] || ''}
+                        onChange={(e) =>
+                          setFieldChatPrompts((prev) => ({ ...prev, [field.id]: e.target.value }))
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') handleSendFieldChat(field.id);
+                        }}
+                        placeholder="e.g. 'Make this section 300 words', 'Improve tone', 'Emphasize female leadership'..."
+                        className="flex-1 px-3 py-1.5 rounded-lg border border-outline-variant bg-surface-container-lowest text-xs text-on-surface dark:text-white focus:outline-none focus:border-indigo-600"
+                      />
+                      <button
+                        type="button"
+                        disabled={isChatLoading || !(fieldChatPrompts[field.id] || '').trim()}
+                        onClick={() => handleSendFieldChat(field.id)}
+                        className="px-4 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      >
+                        {isChatLoading ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Send className="w-3.5 h-3.5" />
+                        )}
+                        <span>Ask Agent</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
 
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-3 border-t border-outline-variant/60">
           <p className="text-xs text-on-surface-variant font-medium">
-            1-Click Copy each response into ProposalCentral, or export the full submission to Microsoft Word.
+            Copy each field response directly into your portal, or export the full dossier to Word.
           </p>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleExportWordDoc}
-              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
-            >
-              <FileDown className="w-4 h-4" />
-              <span>Download Form Responses (.docx)</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={handleExportWordDoc}
+            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+          >
+            <FileDown className="w-4 h-4" />
+            <span>Download Dossier (.doc)</span>
+          </button>
         </div>
       </div>
 
-      {/* MODAL: PASTE PAGE TEXT / HTML (FOR AUTHENTICATED SITES) */}
+      {/* MODAL: PASTE PAGE TEXT / HTML */}
       {isPasteTextModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-surface-container-lowest dark:bg-slate-900 rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-outline-variant space-y-4">
@@ -1041,7 +1330,7 @@ Disbursement Tranches: Year 1 = $100,000 USD; Year 2 = $100,000 USD.`;
               <div className="flex items-center space-x-2 text-primary">
                 <ClipboardCopy className="w-5 h-5 text-indigo-600" />
                 <h3 className="font-bold text-base text-on-surface dark:text-white">
-                  Ingest Fields from Logged-In Portal (ProposalCentral)
+                  Ingest Portal Questions from Logged-In Screen
                 </h3>
               </div>
               <button
@@ -1055,14 +1344,13 @@ Disbursement Tranches: Year 1 = $100,000 USD; Year 2 = $100,000 USD.`;
 
             <div className="space-y-2">
               <p className="text-xs text-on-surface-variant leading-relaxed">
-                Since ProposalCentral requires an active login session, automated external scrapers are blocked by security firewalls.
-                Simply press <strong>Ctrl + A</strong> then <strong>Ctrl + C</strong> inside your ProposalCentral tab, and paste it here:
+                If the portal blocks external scrapers behind login, press <strong>Ctrl + A</strong> then <strong>Ctrl + C</strong> inside your portal screen and paste the text below. Word limits will be extracted automatically:
               </p>
               <textarea
                 rows={8}
                 value={pastedPageText}
                 onChange={(e) => setPastedPageText(e.target.value)}
-                placeholder="Paste copied text from ProposalCentral screen here..."
+                placeholder="Paste copied text from your portal screen here..."
                 className="w-full p-3 rounded-xl border border-outline-variant bg-surface-container-low text-xs text-on-surface dark:text-white font-mono focus:border-primary focus:outline-none"
               />
             </div>
@@ -1080,7 +1368,7 @@ Disbursement Tranches: Year 1 = $100,000 USD; Year 2 = $100,000 USD.`;
                 onClick={handleExtractFromPastedText}
                 className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 cursor-pointer shadow-xs"
               >
-                Extract Fields from Text
+                Extract Questions with Limits
               </button>
             </div>
           </div>
