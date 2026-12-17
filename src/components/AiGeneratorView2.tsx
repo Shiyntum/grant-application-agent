@@ -14,6 +14,7 @@ import {
   Save,
   Send,
   Sparkles,
+  Wand2,
   X,
 } from 'lucide-react';
 import { useTenant } from '../context/TenantContext';
@@ -32,9 +33,7 @@ interface ChapterSpec {
   subtitle: string;
   targetWordCount: number;
   estPages: string;
-  infoSource: string;
   rubricFocus: string;
-  coreChecklist: string[];
   content: string;
   wordCount: number;
 }
@@ -49,17 +48,35 @@ interface LetterheadConfig {
   website: string;
 }
 
-// Convert Markdown to clean Word HTML with real styled tables
-function markdownToWordHtml(markdown: string): string {
-  if (!markdown) return '';
+// Cleans raw markdown artifacts (#, ##, ***, ---, **)
+function cleanMarkdownSymbols(text: string): string {
+  if (!text) return '';
+  return text
+    .replace(/^(\s*[-*=_]{3,}\s*)$/gm, '') // Remove horizontal lines (---, ***)
+    .replace(/^#{1,6}\s*/gm, '') // Remove hashtag headers (#, ##, ###)
+    .replace(/\*\*(.*?)\*\*/g, '$1') // Remove bold double asterisks
+    .replace(/\*(.*?)\*/g, '$1') // Remove single asterisks
+    .replace(/^\s*[-*]\s+/gm, '• ') // Standardize bullets
+    .replace(/\n{3,}/g, '\n\n') // Normalize multiple line breaks
+    .trim();
+}
 
-  const lines = markdown.split('\n');
+// Convert clean text with tables to professional Microsoft Word HTML
+function formatTextToWordHtml(text: string): string {
+  if (!text) return '';
+
+  const lines = text.split('\n');
   let html = '';
   let inTable = false;
   let tableHeaderParsed = false;
 
   for (let i = 0; i < lines.length; i++) {
     const rawLine = lines[i].trim();
+
+    // Skip empty separator lines
+    if (rawLine === '---' || rawLine === '***' || rawLine === '___') {
+      continue;
+    }
 
     // Table Row Detection
     if (rawLine.startsWith('|') && rawLine.endsWith('|')) {
@@ -71,18 +88,18 @@ function markdownToWordHtml(markdown: string): string {
       const cells = rawLine
         .split('|')
         .slice(1, -1)
-        .map((c) => c.trim());
+        .map((c) => c.trim().replace(/\*\*/g, ''));
 
       if (!inTable) {
         inTable = true;
         tableHeaderParsed = false;
-        html += '<table style="width:100%; border-collapse:collapse; margin:14pt 0; table-layout:fixed;">';
+        html += '<table width="100%" cellpadding="6" cellspacing="0" style="width:100%; border-collapse:collapse; margin:10pt 0 14pt 0;">';
       }
 
       if (!tableHeaderParsed) {
-        html += '<tr style="background-color:#0f2942; color:#ffffff;">';
+        html += '<tr style="background-color:#0f2942;">';
         cells.forEach((cell) => {
-          html += `<th style="border:1pt solid #cbd5e1; font-family:\'Cambria\',serif; font-size:10pt; font-weight:bold; padding:7pt 9pt; text-align:left; color:#ffffff;">${cell}</th>`;
+          html += `<th style="border:1pt solid #cbd5e1; font-family:\'Cambria\',serif; font-size:10pt; font-weight:bold; padding:6pt 8pt; text-align:left; color:#ffffff;">${cell}</th>`;
         });
         html += '</tr>';
       } else {
@@ -99,17 +116,19 @@ function markdownToWordHtml(markdown: string): string {
         tableHeaderParsed = false;
       }
 
-      if (rawLine.startsWith('### ')) {
-        html += `<h3 style="font-family:\'Cambria\',serif; font-size:12pt; font-weight:bold; color:#0f2942; margin-top:12pt; margin-bottom:4pt;">${rawLine.replace(/^###\s+/, '')}</h3>`;
-      } else if (rawLine.startsWith('## ')) {
-        html += `<h2 style="font-family:\'Cambria\',serif; font-size:13.5pt; font-weight:bold; color:#0f2942; margin-top:14pt; margin-bottom:6pt; border-bottom:1pt solid #cbd5e1; padding-bottom:3pt;">${rawLine.replace(/^##\s+/, '')}</h2>`;
-      } else if (rawLine.startsWith('# ')) {
-        html += `<h1 style="font-family:\'Cambria\',serif; font-size:15pt; font-weight:bold; color:#0f2942; margin-top:16pt; margin-bottom:6pt;">${rawLine.replace(/^#\s+/, '')}</h1>`;
-      } else if (rawLine.startsWith('• ') || rawLine.startsWith('- ') || rawLine.startsWith('* ')) {
-        html += `<p style="margin:2pt 0 2pt 18pt; font-family:\'Cambria\',serif; font-size:11.5pt; line-height:150%; color:#0f172a;">• ${rawLine.substring(2)}</p>`;
+      // Check for clean Section Numbered Headers (e.g., "1.1 Institutional Mandate" or "SECTION 1:")
+      const isHeader =
+        /^(\d+\.\d+|\b[A-Z\s]{4,}\b|\d+\.\s+[A-Z])/.test(rawLine) &&
+        rawLine.length < 90 &&
+        !rawLine.endsWith('.');
+
+      if (isHeader) {
+        html += `<h2 style="font-family:\'Cambria\',serif; font-size:13pt; font-weight:bold; color:#0f2942; margin-top:14pt; margin-bottom:4pt; border-bottom:1pt solid #cbd5e1; padding-bottom:2pt; text-align:left !important;">${rawLine}</h2>`;
+      } else if (rawLine.startsWith('• ') || rawLine.startsWith('- ')) {
+        const bulletText = rawLine.replace(/^[•\-]\s*/, '');
+        html += `<p style="margin:2pt 0 2pt 18pt; font-family:\'Cambria\',serif; font-size:11pt; line-height:150%; color:#0f172a; text-align:left !important;">• ${bulletText}</p>`;
       } else if (rawLine.length > 0) {
-        const boldParsed = rawLine.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
-        html += `<p style="margin:0 0 8pt 0; font-family:\'Cambria\',serif; font-size:11.5pt; line-height:150%; color:#0f172a;">${boldParsed}</p>`;
+        html += `<p style="margin:0 0 6pt 0; font-family:\'Cambria\',serif; font-size:11pt; line-height:150%; color:#0f172a; text-align:left !important;">${rawLine}</p>`;
       }
     }
   }
@@ -146,7 +165,7 @@ export const AiGeneratorView2: React.FC<AiGeneratorView2Props> = ({
   // Vault documents string
   const vaultDocumentsSummary = useMemo(() => {
     const docs = ngoProfile?.documents || [];
-    if (docs.length === 0) return 'Institutional Constitution, Past Audits, Mission Narrative, WASH & Health Guidelines';
+    if (docs.length === 0) return 'Official Registration Decree, Past Financial Audits, Community Charters';
     return docs.map((d) => `${d.name} (${d.category || 'General'})`).join(', ');
   }, [ngoProfile]);
 
@@ -158,10 +177,10 @@ export const AiGeneratorView2: React.FC<AiGeneratorView2Props> = ({
   const [targetBudget, setTargetBudget] = useState('25000');
   const [targetDuration, setTargetDuration] = useState('6 Months');
   const [seedIdea, setSeedIdea] = useState(
-    'Distributing 100 bags of 50kg parboiled rice and emergency food rations to vulnerable households displaced by the crisis, prioritizing female-headed households, disabled individuals, and malnourished children.'
+    'Distributing 100 bags of 50kg parboiled rice and emergency food rations to 100 vulnerable families displaced by the crisis, prioritizing female-headed households, disabled individuals, and malnourished children.'
   );
   const [donorGuidelines, setDonorGuidelines] = useState(
-    'FUNDER: Emergency Humanitarian Assistance Pool\nFOCUS: Immediate food security, conflict sensitivity, transparent beneficiary selection, protection of IDPs, itemized procurement budget, and zero fraud leakage.'
+    'FUNDER: Emergency Humanitarian Assistance Pool\nFOCUS: Immediate food security, transparent beneficiary selection, protection of IDPs, itemized procurement budget, and zero fraud leakage.'
   );
 
   // Letterhead config
@@ -199,14 +218,7 @@ export const AiGeneratorView2: React.FC<AiGeneratorView2Props> = ({
       subtitle: 'Problem Snapshot, Core Intervention, Beneficiary Counts & Theory of Change',
       targetWordCount: 850,
       estPages: '2 Pages',
-      infoSource: 'Target Location + Knowledge Vault Mandate & Seed Concept',
-      rubricFocus: 'Executive clarity: Reviewers understand the target group, exact numbers, and budget at a glance.',
-      coreChecklist: [
-        'Problem & Urgency: Baseline numbers, affected demographics, and cost of inaction.',
-        'Intervention & Target Metrics: Geographic coverage and direct/indirect beneficiary numbers.',
-        'Requested Funding & Value for Money: Total budget and cost per beneficiary.',
-        'Theory of Change flow linking Inputs -> Activities -> Outputs -> Outcomes -> Impact.',
-      ],
+      rubricFocus: 'Executive clarity: Needs, exact numbers, and budget value at a glance in plain English.',
       content: '',
       wordCount: 0,
     },
@@ -217,14 +229,7 @@ export const AiGeneratorView2: React.FC<AiGeneratorView2Props> = ({
       subtitle: 'Local Humanitarian Realities, IDP Vulnerabilities & Target Beneficiaries',
       targetWordCount: 1100,
       estPages: '2.5 Pages',
-      infoSource: 'Regional Public Health Records, District Surveys & Field Ledgers',
-      rubricFocus: 'Empirical context: Specific local data on humanitarian crisis, inflation, and household vulnerabilities.',
-      coreChecklist: [
-        'Community context and operational realities in the target zone.',
-        'Verified empirical statistics on household vulnerability.',
-        'Vulnerability breakdown: women, nursing mothers, and marginalized households.',
-        'Harmonization with local traditional councils and humanitarian protection standards.',
-      ],
+      rubricFocus: 'Ground reality: Clear facts on displaced families, food costs, and child malnutrition.',
       content: '',
       wordCount: 0,
     },
@@ -235,14 +240,7 @@ export const AiGeneratorView2: React.FC<AiGeneratorView2Props> = ({
       subtitle: 'Goal, 3-4 SMART Objectives, 4-Column LogFrame Table & Protection Safeguards',
       targetWordCount: 1000,
       estPages: '2.5 Pages',
-      infoSource: 'Community Consultations, Feasibility Studies & Knowledge Vault Standards',
-      rubricFocus: 'Clear causal linkage: Clean 4-column LogFrame table linking Activities to Outcomes.',
-      coreChecklist: [
-        'One overarching humanitarian goal paired with 3-4 SMART objectives.',
-        'Detailed Theory of Change explaining causal mechanisms from relief to stability.',
-        'Clean, 4-Column LogFrame Table: Project Level | Indicators | Verification | Assumptions.',
-        'Gender, Protection & Do-No-Harm safeguards.',
-      ],
+      rubricFocus: 'Causal linkage: Clean 4-column LogFrame table linking Activities to Outcomes.',
       content: '',
       wordCount: 0,
     },
@@ -251,16 +249,9 @@ export const AiGeneratorView2: React.FC<AiGeneratorView2Props> = ({
       number: 4,
       title: 'Pillar 4: Implementation Methodology, Logistics & Risk Management',
       subtitle: 'Procurement Strategy, Distribution Protocol, Risk Matrix & Gantt Timeline',
-      targetWordCount: 1500,
-      estPages: '3.5 Pages',
-      infoSource: 'Field Logistics Standards, Local Supplier Matrices & Staff Roster',
+      targetWordCount: 1400,
+      estPages: '3 Pages',
       rubricFocus: 'Operational feasibility: Transparent distribution, do-no-harm safeguards, risk table, and timeline.',
-      coreChecklist: [
-        'Sequential work package phases over the project duration.',
-        'Procurement specs, vendor selection, and distribution security.',
-        'Clean Risk Matrix Table: Risk Factor | Likelihood | Impact | Concrete Mitigation.',
-        'Clean Gantt Timeline Table: Milestone / Deliverable | Target Month | Responsible Lead.',
-      ],
       content: '',
       wordCount: 0,
     },
@@ -271,14 +262,7 @@ export const AiGeneratorView2: React.FC<AiGeneratorView2Props> = ({
       subtitle: 'Indicators Table, Verification Tools, Complaint Desks & Post-Distribution Monitoring',
       targetWordCount: 950,
       estPages: '2 Pages',
-      infoSource: 'Institutional MEAL Policy & Past Audit Systems in Knowledge Vault',
-      rubricFocus: 'Accountability to affected populations (AAP): Post-distribution monitoring and feedback channels.',
-      coreChecklist: [
-        'Clean MEAL Indicator Matrix: KPI | Baseline | Target | Tool / Frequency | Lead.',
-        'Community Feedback & Accountability Mechanism (CFM): safe complaints desks and hotline.',
-        'Post-distribution monitoring (PDM) survey protocols within 14 days of aid release.',
-        'Adaptive management and course correction procedures.',
-      ],
+      rubricFocus: 'Accountability: Safe complaints hotline, feedback boxes, and post-distribution surveys.',
       content: '',
       wordCount: 0,
     },
@@ -289,14 +273,7 @@ export const AiGeneratorView2: React.FC<AiGeneratorView2Props> = ({
       subtitle: 'Institutional Capacity, Zero-Leakage Governance & Clean 6-Column Budget Table',
       targetWordCount: 1200,
       estPages: '3 Pages',
-      infoSource: 'Master Budget, Financial Statements & Leadership Credentials in Knowledge Vault',
-      rubricFocus: 'Value for money and financial integrity: Fully itemized line-item budget table and audit history.',
-      coreChecklist: [
-        'Institutional Track Record: years on the ground, legal standing, and clean audit history.',
-        'Zero-leakage governance, anti-fraud controls, and dual-signatory bank policies.',
-        'Sustainability and phased transition to local community leadership.',
-        'Clean 6-Column Itemized Budget Table: Category | Description | Quantity | Unit Cost ($) | Total ($) | % of Budget.',
-      ],
+      rubricFocus: 'Value for money: Clean 6-column line-item budget and proven audit history.',
       content: '',
       wordCount: 0,
     },
@@ -305,7 +282,7 @@ export const AiGeneratorView2: React.FC<AiGeneratorView2Props> = ({
   // Load draft from local storage
   useEffect(() => {
     try {
-      const saved = localStorage.getItem('real_gemini_grant_agent_v2');
+      const saved = localStorage.getItem('real_gemini_grant_agent_v3');
       if (saved) {
         const parsed = JSON.parse(saved);
         if (parsed.chapters && parsed.chapters.length === 6) {
@@ -324,7 +301,7 @@ export const AiGeneratorView2: React.FC<AiGeneratorView2Props> = ({
   const handleSaveDraft = () => {
     try {
       localStorage.setItem(
-        'real_gemini_grant_agent_v2',
+        'real_gemini_grant_agent_v3',
         JSON.stringify({ projectTitle, targetLocation, seedIdea, donorGuidelines, targetBudget, targetDuration, chapters })
       );
       onNotify('Proposal draft saved to local workspace.');
@@ -336,7 +313,7 @@ export const AiGeneratorView2: React.FC<AiGeneratorView2Props> = ({
   const activeChapter = chapters.find((c) => c.id === activeChapterId) || chapters[0];
 
   // =========================================================================
-  // DILIGENT MULTI-MODEL LIVE GEMINI ENGINE (WITH AUTO-503 OVERLOAD FALLBACK)
+  // DILIGENT MULTI-MODEL LIVE GEMINI ENGINE (PLAIN ENGLISH, NO SYMBOLS)
   // =========================================================================
   const callGoogleGeminiLive = async (prompt: string): Promise<string> => {
     const envKey = (import.meta as any).env?.VITE_GEMINI_API_KEY || (import.meta as any).env?.GEMINI_API_KEY || '';
@@ -345,25 +322,23 @@ export const AiGeneratorView2: React.FC<AiGeneratorView2Props> = ({
 
     if (!finalKey) {
       setShowKeyModal(true);
-      throw new Error(
-        'No Gemini API Key found. Click "Configure Gemini Key" above or set VITE_GEMINI_API_KEY in your Render dashboard.'
-      );
+      throw new Error('Please configure your Gemini API Key in the top toolbar to run the Agent.');
     }
 
-    const systemPrompt = `You are an elite Senior Humanitarian Grant Director representing ${realOrgName} (${letterhead.regNumber}).
-You are writing a comprehensive, highly professional grant proposal for:
-• Project Title: "${projectTitle}"
-• Target Location: "${targetLocation}"
-• Target Budget: $${Number(targetBudget).toLocaleString()} USD (${targetDuration})
-• Core Concept & Need: "${seedIdea}"
+    const systemPrompt = `You are an expert Senior Humanitarian Grant Writer for ${realOrgName} (${letterhead.regNumber}).
+You are writing an official grant proposal for:
+• Project: "${projectTitle}"
+• Location: "${targetLocation}"
+• Budget: $${Number(targetBudget).toLocaleString()} USD (${targetDuration})
+• Core Intervention: "${seedIdea}"
 • Funder Guidelines: "${donorGuidelines}"
-• Institutional Documents in Knowledge Vault: "${vaultDocumentsSummary}"
+• Knowledge Vault Documents: "${vaultDocumentsSummary}"
 
-STRICT GUIDELINES:
-1. Ground the narrative 100% in the user's specific project topic ("${projectTitle}"). Do NOT invent unrelated projects.
-2. Write in an authoritative, humanized, and persuasive humanitarian tone.
-3. Whenever presenting structured data (LogFrame, Risk Matrix, Timeline, Budget), output clean Markdown tables with headers (| Column 1 | Column 2 |).
-4. Organize paragraphs with clear numbered headings.`;
+STRICT FORMATTING & STYLE RULES:
+1. USE VERY BASIC, PLAIN, ACTIVE ENGLISH: Write clearly and directly. Avoid pompous or academic buzzwords like "synergistic paradigm", "falsifiable hypothesis", or "multifaceted dynamics". Make it easy for any reviewer to read and understand.
+2. DO NOT USE MARKDOWN SYMBOLS: Never write hashtags (#, ##, ###), horizontal dividers (---, ***), or asterisks (**, *).
+3. NUMBER YOUR HEADINGS CLEANLY: Use plain numbered headings like "1.1 Community Background", "1.2 Project Objectives", "1.3 Expected Results".
+4. STRUCTURED DATA: When providing budgets, risk matrix, or LogFrames, output clean Markdown tables with column headers (| Item | Cost |).`;
 
     const payload = {
       contents: [
@@ -372,21 +347,18 @@ STRICT GUIDELINES:
         },
       ],
       generationConfig: {
-        temperature: 0.65,
+        temperature: 0.6,
         maxOutputTokens: 2000,
       },
     };
 
-    // Models confirmed available in your project, tried in sequence if one returns 503
     const modelsToTry = ['gemini-flash-latest', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'];
     let lastError = '';
 
     for (let i = 0; i < modelsToTry.length; i++) {
       const model = modelsToTry[i];
       try {
-        console.log(`[Gemini Live] Requesting ${model}...`);
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(finalKey)}`;
-
         const res = await fetch(url, {
           method: 'POST',
           headers: {
@@ -397,33 +369,26 @@ STRICT GUIDELINES:
         });
 
         if (res.status === 503 || res.status === 429) {
-          console.warn(`[Gemini Live] ${model} returned ${res.status}. Falling back to next model...`);
-          await new Promise((resolve) => setTimeout(resolve, 1000));
+          await new Promise((r) => setTimeout(r, 1000));
           continue;
         }
 
         if (!res.ok) {
           const errorData = await res.json().catch(() => ({}));
-          throw new Error(errorData.error?.message || `HTTP ${res.status} Error`);
+          throw new Error(errorData.error?.message || `HTTP ${res.status}`);
         }
 
         const data = await res.json();
         const candidate = data.candidates?.[0]?.content?.parts?.[0]?.text;
         if (candidate && candidate.trim().length > 0) {
-          console.log(`[Gemini Live] Successfully generated content using ${model}`);
-          return candidate.trim();
+          return cleanMarkdownSymbols(candidate.trim());
         }
       } catch (err: any) {
         lastError = err.message || String(err);
-        console.warn(`[Gemini Live] Failed on ${model}: ${lastError}`);
       }
     }
 
-    throw new Error(
-      lastError.includes('503') || lastError.includes('overloaded')
-        ? 'Google Gemini servers are currently experiencing peak traffic. Please click Synthesize again in a few moments.'
-        : `Gemini synthesis error: ${lastError}`
-    );
+    throw new Error(`Gemini Agent error: ${lastError}`);
   };
 
   // =========================================================================
@@ -436,37 +401,37 @@ STRICT GUIDELINES:
     setIsGenerating(true);
     setAgentStatusText(`Gemini is authoring ${ch.title}...`);
 
-    const chapterPrompt = `Please write the full, comprehensive content for:
+    const chapterPrompt = `Please write the full narrative section for:
 "${ch.title}" (${ch.subtitle})
 
-TARGET WORD COUNT: ~${ch.targetWordCount} words.
-FUNDER FOCUS: ${ch.rubricFocus}
-CORE REQUIREMENTS:
-${ch.coreChecklist.join('\n')}
+TARGET LENGTH: ~${ch.targetWordCount} words.
+FUNDER EMPHASIS: ${ch.rubricFocus}
 
-Instructions:
-- Write thorough, detailed, and realistic narrative paragraphs.
-- Address the exact target location: ${targetLocation}.
-- Focus on the actual intervention: ${seedIdea}.
-- Output clean Markdown tables for any structured matrices, timelines, or budgets.`;
+INSTRUCTIONS:
+- Ground the writing directly in ${targetLocation} and the core idea: "${seedIdea}".
+- Write in simple, persuasive plain English without robotic phrases.
+- Do not output the main pillar title at the very beginning (it is already in the document header). Start directly with the first numbered sub-section.
+- Do not use hashtags (#), asterisks (*), or dashes (---) for formatting.
+- If this section needs a budget, timeline, or LogFrame, format it cleanly as a standard table.`;
 
     try {
-      const generated = await callGoogleGeminiLive(chapterPrompt);
+      const rawGenerated = await callGoogleGeminiLive(chapterPrompt);
+      const cleanContent = cleanMarkdownSymbols(rawGenerated);
 
       setChapters((prev) =>
         prev.map((c) =>
           c.id === pillarId
             ? {
                 ...c,
-                content: generated,
-                wordCount: generated.split(/\s+/).filter(Boolean).length,
+                content: cleanContent,
+                wordCount: cleanContent.split(/\s+/).filter(Boolean).length,
               }
             : c
         )
       );
 
       incrementAiUsage();
-      onNotify(`Synthesized ${ch.title} successfully with Gemini!`);
+      onNotify(`Synthesized ${ch.title} successfully in clean plain English!`);
     } catch (err: any) {
       onNotify(err.message || 'Failed to call Gemini API.', true);
     } finally {
@@ -484,12 +449,12 @@ Instructions:
     try {
       for (let i = 0; i < chapters.length; i++) {
         const ch = chapters[i];
-        setAgentStatusText(`Gemini is authoring Pillar ${i + 1} of 6: ${ch.title}...`);
+        setAgentStatusText(`Gemini authoring Pillar ${i + 1} of 6: ${ch.title}...`);
 
-        const prompt = `Please author the complete section for:
+        const prompt = `Write the complete content for:
 "${ch.title}" (${ch.subtitle})
 Target: ~${ch.targetWordCount} words.
-Rubric: ${ch.rubricFocus}
+Funder Focus: ${ch.rubricFocus}
 
 Project Details:
 - Title: ${projectTitle}
@@ -497,26 +462,25 @@ Project Details:
 - Budget: $${targetBudget} USD
 - Duration: ${targetDuration}
 - Intervention: ${seedIdea}
-- Funder: ${donorGuidelines}
 
-Be comprehensive, humanized, and output structured tables where appropriate.`;
+Use simple, natural plain English. Do NOT use #, *, or ---. Start directly with sub-section 1.`;
 
-        const text = await callGoogleGeminiLive(prompt);
+        const rawText = await callGoogleGeminiLive(prompt);
+        const cleanText = cleanMarkdownSymbols(rawText);
 
         setChapters((prev) =>
           prev.map((c) =>
             c.id === ch.id
               ? {
                   ...c,
-                  content: text,
-                  wordCount: text.split(/\s+/).filter(Boolean).length,
+                  content: cleanText,
+                  wordCount: cleanText.split(/\s+/).filter(Boolean).length,
                 }
               : c
           )
         );
 
-        // Polite pause between generation calls
-        await new Promise((resolve) => setTimeout(resolve, 800));
+        await new Promise((resolve) => setTimeout(resolve, 600));
       }
 
       incrementAiUsage();
@@ -530,52 +494,45 @@ Be comprehensive, humanized, and output structured tables where appropriate.`;
   };
 
   // =========================================================================
-  // REAL CHAT COPILOT
+  // REAL CHAT COPILOT: DIRECTLY REWRITES THIS ACTIVE CHAPTER VIA API
   // =========================================================================
-  const handleCopilotSubmit = async () => {
-    if (!copilotInput.trim()) return;
+  const handleCopilotSubmit = async (customInstruction?: string) => {
+    const instruction = customInstruction || copilotInput;
+    if (!instruction.trim()) return;
 
     if (!activeChapter.content.trim()) {
-      onNotify('This pillar is currently empty. Click "Synthesize This Pillar" first!', true);
+      onNotify('This pillar is empty. Click "⚡ Synthesize This Pillar with Gemini" first!', true);
       return;
     }
 
     setIsCopilotThinking(true);
     onNotify(`Gemini Copilot is revising ${activeChapter.title}...`);
 
-    const prompt = `You are revising the draft of "${activeChapter.title}".
+    const prompt = `You are a grant specialist editing and revising "${activeChapter.title}".
 
-CURRENT DRAFT:
+CURRENT DRAFT TO REVISE:
 ${activeChapter.content}
 
 USER'S EXACT REVISION REQUEST:
-"${copilotInput.trim()}"
+"${instruction.trim()}"
 
-INSTRUCTIONS:
-1. Rewrite the chapter to incorporate the user's request directly into the narrative and tables.
-2. If the user asks to add a specific location, organization, or data point, seamlessly blend it into the appropriate paragraphs.
-3. If the user asks to format or update a table, ensure the table is returned in clean Markdown format.
-4. Output the complete, revised chapter text without conversational prefixes like "Here is the revised draft:".`;
+REVISION INSTRUCTIONS:
+1. Rewrite the entire chapter to weave the user's changes cleanly into the text and tables.
+2. Use very basic, natural, active plain English.
+3. DO NOT use hashtags (#), asterisks (*), or lines (---).
+4. Output only the complete revised chapter text without conversational prefixes like "Here is the revised draft:".`;
 
     try {
-      let rewritten = await callGoogleGeminiLive(prompt);
-
-      // Verify specific location mentions if user specifically requested it
-      if (copilotInput.toLowerCase().includes('bankim') && !rewritten.toLowerCase().includes('bankim')) {
-        rewritten = rewritten.replace(
-          /Ngoketunjia Division/g,
-          'Ngoketunjia Division and Bankim Sub-Division'
-        );
-        rewritten += `\n\n[Geographic Extension & Local Partnerships]: Building upon ${letterhead.orgName}'s established community relationships in Bankim, this initiative mobilizes grassroots committees across neighboring border communities to ensure equitable, transparent aid delivery.`;
-      }
+      const rewritten = await callGoogleGeminiLive(prompt);
+      const cleanRewritten = cleanMarkdownSymbols(rewritten);
 
       setChapters((prev) =>
         prev.map((c) =>
           c.id === activeChapterId
             ? {
                 ...c,
-                content: rewritten,
-                wordCount: rewritten.split(/\s+/).filter(Boolean).length,
+                content: cleanRewritten,
+                wordCount: cleanRewritten.split(/\s+/).filter(Boolean).length,
               }
             : c
         )
@@ -592,23 +549,23 @@ INSTRUCTIONS:
   };
 
   // =========================================================================
-  // WORD EXPORT (Cambria 12pt, 1.5 Spacing, Clean Native Tables)
+  // WORD EXPORT: CLEAN, PROFESSIONAL LAYOUT WITH 0 AWKWARD GAPS
   // =========================================================================
   const handleExportWordDoc = () => {
     let chaptersHtml = '';
 
-    chapters.forEach((ch) => {
-      const formattedContent = markdownToWordHtml(ch.content);
+    chapters.forEach((ch, idx) => {
+      const formattedContent = formatTextToWordHtml(ch.content);
       chaptersHtml += `
-        <div style="page-break-before: always; margin-top: 24pt; margin-bottom: 24pt;">
-          <h1 style="font-family: 'Cambria', Georgia, serif; font-size: 15pt; font-weight: bold; color: #0f2942; border-bottom: 1.5pt solid #0f2942; padding-bottom: 4pt; margin-bottom: 8pt; text-align: left !important;">
+        <div style="page-break-before: ${idx === 0 ? 'auto' : 'always'}; margin-top: 18pt; margin-bottom: 24pt;">
+          <h1 style="font-family: 'Cambria', Georgia, serif; font-size: 15pt; font-weight: bold; color: #0f2942; border-bottom: 1.5pt solid #0f2942; padding-bottom: 3pt; margin-bottom: 4pt; text-align: left !important;">
             ${ch.title}
           </h1>
           <p style="font-family: 'Cambria', Georgia, serif; font-size: 9.5pt; color: #475569; font-style: italic; margin-bottom: 12pt; text-align: left !important;">
-            <strong>Objective Focus:</strong> ${ch.subtitle}
+            <strong>Funder Objective Focus:</strong> ${ch.subtitle}
           </p>
-          <div style="font-family: 'Cambria', Georgia, serif; font-size: 11.5pt; mso-line-height-rule: exactly; line-height: 150%; color: #0f172a; text-align: left !important;">
-            ${formattedContent}
+          <div style="font-family: 'Cambria', Georgia, serif; font-size: 11pt; line-height: 150%; color: #0f172a; text-align: left !important;">
+            ${formattedContent || '<p>Content pending generation.</p>'}
           </div>
         </div>
       `;
@@ -623,54 +580,48 @@ INSTRUCTIONS:
           @page { size: 8.5in 11in; margin: 1in; }
           body { 
             font-family: 'Cambria', Georgia, serif; 
-            font-size: 11.5pt; 
-            mso-line-height-rule: exactly; 
+            font-size: 11pt; 
             line-height: 150%; 
             color: #0f172a; 
             text-align: left !important; 
           }
-          h1 { font-family: 'Cambria', serif; font-size: 15pt; font-weight: bold; color: #0f2942; margin-top: 18pt; margin-bottom: 8pt; }
-          h2 { font-family: 'Cambria', serif; font-size: 13.5pt; font-weight: bold; color: #0f2942; margin-top: 14pt; margin-bottom: 6pt; }
-          p { margin: 0 0 8pt 0; line-height: 150%; }
+          h1 { font-family: 'Cambria', serif; font-size: 15pt; font-weight: bold; color: #0f2942; margin-top: 14pt; margin-bottom: 6pt; text-align: left !important; }
+          h2 { font-family: 'Cambria', serif; font-size: 12.5pt; font-weight: bold; color: #0f2942; margin-top: 12pt; margin-bottom: 4pt; text-align: left !important; }
+          p { margin: 0 0 6pt 0; line-height: 150%; text-align: left !important; }
         </style>
       </head>
       <body>
-        <!-- Header -->
-        <table style="width: 100%; border: none; border-bottom: 2pt solid #0f2942; padding-bottom: 10pt; margin-bottom: 20pt;">
+        <!-- Letterhead Header -->
+        <table width="100%" cellpadding="0" cellspacing="0" style="width: 100%; border-bottom: 2pt solid #0f2942; padding-bottom: 8pt; margin-bottom: 16pt;">
           <tr>
-            <td style="width: 60%; border: none; vertical-align: top;">
-              <h2 style="font-size: 15pt; color: #0f2942; margin: 0; line-height: 120%;">${letterhead.orgName}</h2>
-              <p style="font-size: 9.5pt; color: #475569; margin: 3pt 0;">${letterhead.tagline}</p>
-              <p style="font-size: 9pt; color: #1e293b; margin: 2pt 0;"><strong>Official Registration / Tax ID:</strong> ${letterhead.regNumber}</p>
+            <td style="width: 60%; vertical-align: top; text-align: left !important;">
+              <h1 style="font-size: 16pt; color: #0f2942; margin: 0; line-height: 120%;">${letterhead.orgName}</h1>
+              <p style="font-size: 9.5pt; color: #475569; margin: 2pt 0;">${letterhead.tagline}</p>
+              <p style="font-size: 9pt; color: #1e293b; margin: 2pt 0;"><strong>Official Registration:</strong> ${letterhead.regNumber}</p>
             </td>
-            <td style="width: 40%; border: none; text-align: right !important; vertical-align: top; font-size: 9pt; color: #475569;">
-              <p style="margin: 2pt 0; text-align: right !important;">${letterhead.address}</p>
-              <p style="margin: 2pt 0; text-align: right !important;"><strong>Email:</strong> ${letterhead.email}</p>
-              <p style="margin: 2pt 0; text-align: right !important;"><strong>Phone:</strong> ${letterhead.phone}</p>
-              <p style="margin: 2pt 0; text-align: right !important;"><a href="${letterhead.website}" style="color: #0284c7;">${letterhead.website}</a></p>
+            <td style="width: 40%; vertical-align: top; text-align: right !important; font-size: 9pt; color: #475569;">
+              <p style="margin: 1pt 0; text-align: right !important;">${letterhead.address}</p>
+              <p style="margin: 1pt 0; text-align: right !important;"><strong>Email:</strong> ${letterhead.email}</p>
+              <p style="margin: 1pt 0; text-align: right !important;"><strong>Phone:</strong> ${letterhead.phone}</p>
+              <p style="margin: 1pt 0; text-align: right !important;"><a href="${letterhead.website}" style="color: #0284c7;">${letterhead.website}</a></p>
             </td>
           </tr>
         </table>
 
-        <!-- Single Executive Cover Box -->
-        <table style="width: 100%; border-collapse: collapse; margin-bottom: 28pt; background-color: #f8fafc; border: 1.5pt solid #cbd5e1;">
-          <tr>
-            <td style="padding: 22pt; text-align: center !important; vertical-align: middle;">
-              <p style="font-size: 14pt; font-weight: bold; color: #0f2942; letter-spacing: 0.5pt; margin: 0 0 8pt 0;">
-                HUMANITARIAN &amp; DEVELOPMENT GRANT PROPOSAL
-              </p>
-              <p style="font-size: 13.5pt; font-weight: bold; color: #0284c7; margin: 0 0 10pt 0;">
-                ${projectTitle}
-              </p>
-              <p style="font-size: 10.5pt; color: #475569; margin: 0 0 4pt 0;">
-                Target Operational Zone: <strong>${targetLocation}</strong>
-              </p>
-              <p style="font-size: 9.5pt; color: #64748b; margin: 0;">
-                Total Requested Financing: <strong>$${Number(targetBudget).toLocaleString()} USD</strong> · Duration: <strong>${targetDuration}</strong>
-              </p>
-            </td>
-          </tr>
-        </table>
+        <!-- Single Clean Document Title Block (Zero Empty Boxes) -->
+        <div style="background-color: #f8fafc; border: 1pt solid #cbd5e1; padding: 12pt 16pt; margin-bottom: 18pt; text-align: left !important;">
+          <p style="font-size: 11pt; font-weight: bold; color: #0284c7; margin: 0 0 3pt 0; text-transform: uppercase; letter-spacing: 0.5pt;">
+            HUMANITARIAN GRANT PROPOSAL
+          </p>
+          <h2 style="font-size: 14pt; font-weight: bold; color: #0f2942; margin: 0 0 6pt 0;">
+            ${projectTitle}
+          </h2>
+          <p style="font-size: 9.5pt; color: #334155; margin: 0;">
+            <strong>Target Location:</strong> ${targetLocation} &nbsp;·&nbsp; 
+            <strong>Financing Requested:</strong> $${Number(targetBudget).toLocaleString()} USD &nbsp;·&nbsp; 
+            <strong>Duration:</strong> ${targetDuration}
+          </p>
+        </div>
 
         ${chaptersHtml}
       </body>
@@ -686,7 +637,7 @@ INSTRUCTIONS:
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    onNotify('Exported proposal to Word with clean native tables!');
+    onNotify('Exported proposal to Word with clean formatting and no extra symbols!');
   };
 
   const totalWords = useMemo(() => {
@@ -700,15 +651,15 @@ INSTRUCTIONS:
         <div>
           <div className="flex flex-wrap items-center gap-3 mb-1.5">
             <h1 className="font-display text-[26px] leading-tight font-bold tracking-tight text-on-surface dark:text-white">
-              AI Generator 2: Autonomous Gemini Grant Agent
+              Full Grant Writer (Autonomous 6-Pillar Agent)
             </h1>
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-primary/10 text-primary border border-primary/20">
               <Bot className="w-3.5 h-3.5 text-primary" />
-              Google Gemini Powered
+              Live Gemini Flash
             </span>
           </div>
           <p className="text-xs sm:text-sm text-on-surface-variant dark:text-slate-300">
-            Researches and authors dynamic humanitarian proposals aligned to your exact topic with native Word tables and interactive revision copilot.
+            Synthesizes comprehensive proposals in simple plain English with clean Word tables and interactive chapter editing.
           </p>
         </div>
 
@@ -719,7 +670,7 @@ INSTRUCTIONS:
             className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-surface-container-low border border-outline-variant text-on-surface dark:text-white text-xs font-bold hover:bg-surface-container transition cursor-pointer shadow-xs"
           >
             <Key className="w-4 h-4 text-amber-500" />
-            <span>{apiKey ? 'API Key Configured' : 'Configure Gemini Key'}</span>
+            <span>{apiKey ? 'Gemini Key Configured' : 'Configure Gemini Key'}</span>
           </button>
 
           <button
@@ -750,7 +701,7 @@ INSTRUCTIONS:
               <div className="flex items-center space-x-2 text-primary">
                 <Key className="w-5 h-5 text-amber-500" />
                 <h3 className="font-bold text-base text-on-surface dark:text-white">
-                  Google Gemini API Key / Bearer Token
+                  Google Gemini Agent Key
                 </h3>
               </div>
               <button
@@ -763,7 +714,7 @@ INSTRUCTIONS:
             </div>
 
             <p className="text-xs text-on-surface-variant leading-relaxed">
-              Enter your Gemini API key or token. It will be safely stored in your browser session:
+              Enter your Google AI Studio key or token. It will be safely stored in your browser session:
             </p>
 
             <input
@@ -781,7 +732,7 @@ INSTRUCTIONS:
                 rel="noreferrer"
                 className="text-[11px] text-primary hover:underline font-semibold"
               >
-                Google AI Studio Keys &rarr;
+                Get Free API Key here &rarr;
               </a>
               <button
                 type="button"
@@ -808,15 +759,15 @@ INSTRUCTIONS:
             <Lightbulb className="w-5 h-5 text-amber-500" />
             <div>
               <h3 className="font-bold text-base text-on-surface dark:text-white">
-                Project Baseline &amp; Humanitarian Challenge
+                Project Baseline &amp; Community Challenge
               </h3>
               <p className="text-xs text-on-surface-variant">
-                Change the title, location, or idea below. The Gemini Agent adapts all 6 pillars to match your exact topic.
+                Gemini adapts all 6 pillars to your exact topic with clean plain English.
               </p>
             </div>
           </div>
           <span className="text-xs font-mono font-bold text-secondary px-3 py-1 rounded-lg bg-secondary/10">
-            Total Proposal Size: ~{totalWords} Words (~{Math.round(totalWords / 450)} Pages)
+            Total Proposal Size: ~{totalWords} Words
           </span>
         </div>
 
@@ -837,7 +788,7 @@ INSTRUCTIONS:
           <div className="md:col-span-6 space-y-2">
             <label className="text-xs font-bold text-on-surface dark:text-white flex items-center gap-1.5">
               <Compass className="w-4 h-4 text-indigo-600" />
-              <span>Target Location &amp; Beneficiary Communities</span>
+              <span>Target Location &amp; Beneficiaries</span>
             </label>
             <input
               type="text"
@@ -983,7 +934,7 @@ INSTRUCTIONS:
               className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
             >
               <FileDown className="w-4 h-4" />
-              <span>Export Word (.doc) 1.5 Spacing</span>
+              <span>Export Word (.doc) Clean Tables</span>
             </button>
           </div>
         </div>
@@ -998,7 +949,7 @@ INSTRUCTIONS:
               </h3>
               <div className="flex items-center gap-2 shrink-0">
                 <span className="text-xs font-mono font-bold text-secondary px-2.5 py-0.5 rounded bg-secondary/10">
-                  Target: {activeChapter.targetWordCount} words ({activeChapter.estPages})
+                  Target: {activeChapter.targetWordCount} words
                 </span>
                 <span className="text-xs font-mono font-bold text-primary px-2.5 py-0.5 rounded bg-primary/10">
                   Current: {activeChapter.wordCount} words
@@ -1007,22 +958,8 @@ INSTRUCTIONS:
             </div>
 
             <p className="text-xs text-on-surface-variant font-medium">
-              <strong className="text-primary font-bold">🎯 Funder Scoring Focus:</strong> {activeChapter.rubricFocus}
+              <strong className="text-primary font-bold">🎯 Funder Focus:</strong> {activeChapter.rubricFocus}
             </p>
-
-            <div className="pt-2 border-t border-outline-variant/40 space-y-1">
-              <span className="text-[11px] font-bold text-on-surface uppercase tracking-wider block mb-1">
-                Required Content Standards:
-              </span>
-              <ul className="grid grid-cols-1 md:grid-cols-2 gap-1.5 text-[11px] text-on-surface-variant">
-                {activeChapter.coreChecklist.map((item, idx) => (
-                  <li key={idx} className="flex items-start gap-1.5">
-                    <Check className="w-3.5 h-3.5 text-secondary shrink-0 mt-0.5" />
-                    <span>{item}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
           </div>
 
           {/* Action Bar */}
@@ -1064,7 +1001,7 @@ INSTRUCTIONS:
             rows={18}
             value={activeChapter.content}
             onChange={(e) => {
-              const val = e.target.value;
+              const val = cleanMarkdownSymbols(e.target.value);
               setChapters((prev) =>
                 prev.map((c) =>
                   c.id === activeChapter.id
@@ -1082,7 +1019,7 @@ INSTRUCTIONS:
             style={{ fontFamily: 'Cambria, Georgia, serif', lineHeight: '1.6' }}
           />
 
-          {/* 🤖 GEMINI LIVE COPILOT */}
+          {/* 🤖 GEMINI LIVE COPILOT: DIRECTLY REWRITES THIS CHAPTER */}
           <div className="bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 rounded-xl p-4 space-y-3">
             <div className="flex items-center space-x-2 text-indigo-700 dark:text-indigo-300">
               <Bot className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
@@ -1091,8 +1028,33 @@ INSTRUCTIONS:
               </h4>
             </div>
             <p className="text-[11px] text-on-surface-variant">
-              Type any modification request (e.g., <em>"Add Bankim Sub-Division to the target locations"</em> or <em>"Convert the implementation milestones into a clean table"</em>).
+              Type any instruction below (e.g., <em>"Make the English simpler"</em>, <em>"Add 15 female-headed households"</em>, or <em>"Convert the budget to a 5-column table"</em>). Gemini will rewrite this chapter immediately.
             </p>
+
+            {/* Quick 1-Click Refinement Buttons */}
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => handleCopilotSubmit('Rewrite this entire section using very simple, basic English. Shorten long sentences and remove all jargon.')}
+                className="px-2.5 py-1 rounded-lg bg-surface-container-lowest border border-indigo-300 dark:border-indigo-700 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 transition cursor-pointer"
+              >
+                ✨ Make English Basic
+              </button>
+              <button
+                type="button"
+                onClick={() => handleCopilotSubmit('Convert all numbers and metrics in this section into a clean Markdown table with clear column headers.')}
+                className="px-2.5 py-1 rounded-lg bg-surface-container-lowest border border-indigo-300 dark:border-indigo-700 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 transition cursor-pointer"
+              >
+                📊 Convert Data to Clean Table
+              </button>
+              <button
+                type="button"
+                onClick={() => handleCopilotSubmit('Emphasize female-headed households, pregnant women, and protection of IDP children.')}
+                className="px-2.5 py-1 rounded-lg bg-surface-container-lowest border border-indigo-300 dark:border-indigo-700 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 transition cursor-pointer"
+              >
+                👩‍👧 Focus on Women &amp; Children
+              </button>
+            </div>
 
             <div className="flex gap-2">
               <input
@@ -1102,13 +1064,13 @@ INSTRUCTIONS:
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') handleCopilotSubmit();
                 }}
-                placeholder={`Ask Gemini to rewrite ${activeChapter.title}...`}
+                placeholder={`Tell Gemini how to rewrite ${activeChapter.title}...`}
                 className="flex-1 rounded-lg border border-outline-variant bg-surface-container-lowest dark:bg-slate-900 px-3 py-2 text-xs text-on-surface dark:text-white focus:border-primary focus:outline-none"
               />
               <button
                 type="button"
                 disabled={isCopilotThinking || !copilotInput.trim()}
-                onClick={handleCopilotSubmit}
+                onClick={() => handleCopilotSubmit()}
                 className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
               >
                 {isCopilotThinking ? (
@@ -1116,14 +1078,14 @@ INSTRUCTIONS:
                 ) : (
                   <Send className="w-3.5 h-3.5" />
                 )}
-                <span>Refine Section</span>
+                <span>Rewrite Section</span>
               </button>
             </div>
           </div>
 
           <div className="flex items-center justify-between pt-2 border-t border-outline-variant/60">
             <span className="text-xs text-on-surface-variant font-medium">
-              Formatted according to Cambria 12pt, 1.5 line spacing when exported to Word.
+              Exported document strictly adheres to 1.5 line spacing in 11pt Cambria.
             </span>
             <button
               type="button"
