@@ -63,7 +63,6 @@ function markdownToWordHtml(markdown: string): string {
 
     // Table Row Detection
     if (rawLine.startsWith('|') && rawLine.endsWith('|')) {
-      // Check for markdown separator |---|---|
       if (rawLine.match(/^\|(\s*[-:]+\s*\|)+$/)) {
         tableHeaderParsed = true;
         continue;
@@ -374,12 +373,12 @@ STRICT GUIDELINES:
       ],
       generationConfig: {
         temperature: 0.65,
-        maxOutputTokens: 2000, // Faster token generation, prevents overload
+        maxOutputTokens: 2000,
       },
     };
 
-    // Cascade of available models confirmed active in your Google project
-    const modelsToTry = ['gemini-2.5-flash', 'gemini-flash-latest', 'gemini-2.5-flash-lite', 'gemini-pro-latest'];
+    // Models confirmed available in your project, tried in sequence if one returns 503
+    const modelsToTry = ['gemini-flash-latest', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'];
     let lastError = '';
 
     for (let i = 0; i < modelsToTry.length; i++) {
@@ -397,7 +396,6 @@ STRICT GUIDELINES:
           body: JSON.stringify(payload),
         });
 
-        // If Google server is overloaded (503) or rate-limited (429), pause and try the next model
         if (res.status === 503 || res.status === 429) {
           console.warn(`[Gemini Live] ${model} returned ${res.status}. Falling back to next model...`);
           await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -1140,4 +1138,4 @@ INSTRUCTIONS:
       </div>
     </div>
   );
-};--- END OF FILE text/plain ---
+};
