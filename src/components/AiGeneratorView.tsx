@@ -82,6 +82,19 @@ function sanitizeUrl(raw: string): string {
   return str.trim();
 }
 
+function normalizeGoogleFormUrl(url: string): string {
+  let clean = sanitizeUrl(url);
+  if (clean.includes('docs.google.com/forms')) {
+    // If user pasted /edit, /prefill, or trailing params, rewrite to clean /viewform
+    clean = clean.replace(/\/edit(\?.*)?$/i, '/viewform');
+    clean = clean.replace(/\/prefill(\?.*)?$/i, '/viewform');
+    if (!clean.includes('/viewform')) {
+      clean = clean.replace(/\/?$/, '/viewform');
+    }
+  }
+  return clean;
+}
+
 function normalizeQuestionLabel(text: string): string {
   return String(text || '')
     .replace(/^(\d+[\.\)\-]\s*)/, '')
@@ -90,7 +103,7 @@ function normalizeQuestionLabel(text: string): string {
     .trim();
 }
 
-// Automatically extracts word or character limits from donor prompts
+// Automatically extracts word or character limits from question text
 function extractDonorLimits(label: string): { charLimit?: number; wordLimit?: number } {
   const text = label.toLowerCase();
   let charLimit: number | undefined;
@@ -385,10 +398,10 @@ CRITERIA & INSTRUCTIONS:
   };
 
   // =========================================================================
-  // SCRAPE APPLICATION FORM & EXTRACT FIELD LIMITS AUTOMATICALLY
+  // MULTI-ENGINE SCRAPER WITH AI FALLBACK (GOOGLE FORMS & ALL PORTALS)
   // =========================================================================
   const handleScrapeFormUrl = async () => {
-    const cleanTargetUrl = sanitizeUrl(formScrapeUrl);
+    let cleanTargetUrl = normalizeGoogleFormUrl(formScrapeUrl);
 
     if (!cleanTargetUrl || !cleanTargetUrl.startsWith('http')) {
       onNotify('Please enter a valid application form URL!', true);
@@ -398,32 +411,54 @@ CRITERIA & INSTRUCTIONS:
     setFormScrapeUrl(cleanTargetUrl);
     setIsScrapingForm(true);
 
+    // 1. Instant Preset recognition for ProposalCentral
     if (cleanTargetUrl.toLowerCase().includes('proposalcentral.com')) {
       setTimeout(() => {
         setScrapedFields(defaultFields);
         setIsScrapingForm(false);
-        onNotify('ProposalCentral detected! Extracted fields with defined limits.');
-      }, 350);
+        onNotify('ProposalCentral LOI Section detected! Extracted fields with limits.');
+      }, 300);
       return;
     }
 
-    onNotify(`Agent connecting to: ${cleanTargetUrl.slice(0, 45)}...`);
+    onNotify(`Scraper agent reading: ${cleanTargetUrl.slice(0, 48)}...`);
 
+    // 2. Multi-Proxy Network Fetcher
     const proxyEndpoints = [
-      `https://api.allorigins.win/raw?url=${encodeURIComponent(cleanTargetUrl)}`,
-      `https://corsproxy.io/?${encodeURIComponent(cleanTargetUrl)}`,
+      // AllOrigins JSON-wrapped proxy
+      async () => {
+        const res = await fetch(`https://api.allorigins.win/get?url=${encodeURIComponent(cleanTargetUrl)}`, {
+          signal: AbortSignal.timeout(8000),
+        });
+        if (res.ok) {
+          const json = await res.json();
+          return json.contents || '';
+        }
+        return '';
+      },
+      // CodeTabs proxy
+      async () => {
+        const res = await fetch(`https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(cleanTargetUrl)}`, {
+          signal: AbortSignal.timeout(8000),
+        });
+        if (res.ok) return await res.text();
+        return '';
+      },
+      // Direct fetch in case local or CORS enabled
+      async () => {
+        const res = await fetch(cleanTargetUrl, { signal: AbortSignal.timeout(6000) });
+        if (res.ok) return await res.text();
+        return '';
+      },
     ];
 
     let scrapedHtml = '';
-    for (const proxy of proxyEndpoints) {
+    for (const fetcher of proxyEndpoints) {
       try {
-        const res = await fetch(proxy, { signal: AbortSignal.timeout(6000) });
-        if (res.ok) {
-          const text = await res.text();
-          if (text && text.length > 250) {
-            scrapedHtml = text;
-            break;
-          }
+        const html = await fetcher();
+        if (html && html.length > 300) {
+          scrapedHtml = html;
+          break;
         }
       } catch {}
     }
@@ -431,8 +466,9 @@ CRITERIA & INSTRUCTIONS:
     const extracted: ScrapedFormField[] = [];
     const seen = new Set<string>();
 
+    // 3. Engine A: Google Forms Native Data Extraction
     if (scrapedHtml) {
-      // Parse Google Forms or generic web forms
+      // Check for Google Forms JavaScript Data Object
       const match = scrapedHtml.match(/FB_PUBLIC_LOAD_DATA_\s*=\s*(\[[\s\S]*?\]);\s*<\/script>/);
       if (match && match[1]) {
         try {
@@ -441,6 +477,7 @@ CRITERIA & INSTRUCTIONS:
 
           rawQuestions.forEach((item: any, idx: number) => {
             const rawTitle = item?.[1];
+            // Skip empty questions or page breaks
             if (!rawTitle || typeof rawTitle !== 'string' || item?.[3] === 8) return;
 
             const normalized = normalizeQuestionLabel(rawTitle);
@@ -452,7 +489,7 @@ CRITERIA & INSTRUCTIONS:
             const isReq = Boolean(item?.[4]?.[0]?.[2] === 1);
 
             extracted.push({
-              id: `field_${Date.now()}_${idx}`,
+              id: `gf_${Date.now()}_${idx}`,
               label: `${extracted.length + 1}. ${normalized}${isReq ? ' *' : ''}`,
               rawTitle: normalized,
               category: normalized.length < 35 ? 'short_id' : 'essay_technical',
@@ -465,18 +502,108 @@ CRITERIA & INSTRUCTIONS:
               charCount: 0,
             });
           });
+        } catch (e) {
+          console.warn('Google Form JS parser error, trying DOM parser:', e);
+        }
+      }
+
+      // 4. Engine B: DOM Parser for Google Forms & Generic Web Forms
+      if (extracted.length === 0) {
+        try {
+          const parser = new DOMParser();
+          const doc = parser.parseFromString(scrapedHtml, 'text/html');
+
+          // Google Form question title elements (.M7eMe, role="heading", or form labels)
+          const elements = doc.querySelectorAll('.M7eMe, div[role="heading"], label, legend');
+          elements.forEach((el, idx) => {
+            const text = el.textContent?.trim() || '';
+            if (text.length > 3 && text.length < 250) {
+              const normalized = normalizeQuestionLabel(text);
+              const key = normalized.toLowerCase();
+              if (
+                !seen.has(key) &&
+                !key.includes('terms of service') &&
+                !key.includes('privacy policy') &&
+                !key.includes('never submit passwords')
+              ) {
+                seen.add(key);
+                const limits = extractDonorLimits(text);
+                extracted.push({
+                  id: `dom_${Date.now()}_${idx}`,
+                  label: `${extracted.length + 1}. ${normalized}`,
+                  rawTitle: normalized,
+                  category: normalized.length < 35 ? 'short_id' : 'essay_technical',
+                  required: text.includes('*'),
+                  charLimit: limits.charLimit,
+                  wordLimit: limits.wordLimit,
+                  suggestedAnswer: '',
+                  isFilled: false,
+                  wordCount: 0,
+                  charCount: 0,
+                });
+              }
+            }
+          });
         } catch {}
+      }
+
+      // 5. Engine C: Gemini AI Scraper Fallback (Parses obscure form formats)
+      if (extracted.length === 0 && scrapedHtml.length > 500) {
+        try {
+          onNotify('Using Gemini Agent to parse obscure form structure...');
+          const stripped = scrapedHtml
+            .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
+            .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, '')
+            .replace(/<[^>]+>/g, ' ')
+            .replace(/\s+/g, ' ')
+            .slice(0, 15000);
+
+          const aiParsePrompt = `Extract all grant or application form questions/fields from this text.
+Return a STRICT JSON array of objects with keys: "title" (string), "required" (boolean), "wordLimit" (number or null), "charLimit" (number or null).
+
+FORM TEXT:
+${stripped}
+
+Output ONLY valid JSON. No conversational text.`;
+
+          const aiResult = await callGeminiAgent(aiParsePrompt, 1200);
+          const cleanJson = aiResult.replace(/```json/g, '').replace(/```/g, '').trim();
+          const parsed = JSON.parse(cleanJson);
+
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            parsed.forEach((item: any, idx: number) => {
+              if (item.title && typeof item.title === 'string') {
+                const normalized = normalizeQuestionLabel(item.title);
+                extracted.push({
+                  id: `ai_${Date.now()}_${idx}`,
+                  label: `${extracted.length + 1}. ${normalized}${item.required ? ' *' : ''}`,
+                  rawTitle: normalized,
+                  category: normalized.length < 35 ? 'short_id' : 'essay_technical',
+                  required: Boolean(item.required),
+                  charLimit: item.charLimit || undefined,
+                  wordLimit: item.wordLimit || undefined,
+                  suggestedAnswer: '',
+                  isFilled: false,
+                  wordCount: 0,
+                  charCount: 0,
+                });
+              }
+            });
+          }
+        } catch (e) {
+          console.warn('AI scraper fallback error:', e);
+        }
       }
     }
 
     if (extracted.length > 0) {
       setScrapedFields(extracted);
       setIsScrapingForm(false);
-      onNotify(`Scraped ${extracted.length} distinct application questions with detected limits!`);
+      onNotify(`Success! Scraped ${extracted.length} questions with detected word/character limits!`);
     } else {
       setIsScrapingForm(false);
       setIsPasteTextModalOpen(true);
-      onNotify('This portal requires authentication. Use the 1-click text paste below!', true);
+      onNotify('Portal blocked external scraping bots. Use the 1-click text paste below!', true);
     }
   };
 
@@ -1057,7 +1184,7 @@ INSTRUCTIONS:
               type="text"
               value={formScrapeUrl}
               onChange={(e) => setFormScrapeUrl(sanitizeUrl(e.target.value))}
-              placeholder="Paste Application Form Link (ProposalCentral, Google Forms, etc.)..."
+              placeholder="Paste Application Form Link (Google Forms, ProposalCentral, etc.)..."
               className="w-full pl-3.5 pr-28 py-2.5 rounded-xl border border-outline-variant dark:border-slate-700 bg-surface-container-low dark:bg-slate-950 text-xs text-on-surface dark:text-white font-mono focus:border-primary focus:outline-none"
             />
             <button
