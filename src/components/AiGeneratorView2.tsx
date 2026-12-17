@@ -337,7 +337,7 @@ export const AiGeneratorView2: React.FC<AiGeneratorView2Props> = ({
   const activeChapter = chapters.find((c) => c.id === activeChapterId) || chapters[0];
 
   // =========================================================================
-  // 100% LIVE GOOGLE GEMINI CALL (USING PROVEN gemini-flash-latest)
+  // DILIGENT MULTI-MODEL LIVE GEMINI ENGINE (WITH AUTO-503 OVERLOAD FALLBACK)
   // =========================================================================
   const callGoogleGeminiLive = async (prompt: string): Promise<string> => {
     const envKey = (import.meta as any).env?.VITE_GEMINI_API_KEY || (import.meta as any).env?.GEMINI_API_KEY || '';
@@ -351,13 +351,6 @@ export const AiGeneratorView2: React.FC<AiGeneratorView2Props> = ({
       );
     }
 
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=${encodeURIComponent(finalKey)}`;
-
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      'x-goog-api-key': finalKey,
-    };
-
     const systemPrompt = `You are an elite Senior Humanitarian Grant Director representing ${realOrgName} (${letterhead.regNumber}).
 You are writing a comprehensive, highly professional grant proposal for:
 • Project Title: "${projectTitle}"
@@ -368,7 +361,7 @@ You are writing a comprehensive, highly professional grant proposal for:
 • Institutional Documents in Knowledge Vault: "${vaultDocumentsSummary}"
 
 STRICT GUIDELINES:
-1. Ground the writing 100% in the user's specific project topic ("${projectTitle}"). Do NOT invent unrelated projects.
+1. Ground the narrative 100% in the user's specific project topic ("${projectTitle}"). Do NOT invent unrelated projects.
 2. Write in an authoritative, humanized, and persuasive humanitarian tone.
 3. Whenever presenting structured data (LogFrame, Risk Matrix, Timeline, Budget), output clean Markdown tables with headers (| Column 1 | Column 2 |).
 4. Organize paragraphs with clear numbered headings.`;
@@ -376,35 +369,63 @@ STRICT GUIDELINES:
     const payload = {
       contents: [
         {
-          role: 'user',
           parts: [{ text: `${systemPrompt}\n\n${prompt}` }],
         },
       ],
       generationConfig: {
         temperature: 0.65,
-        maxOutputTokens: 3500,
+        maxOutputTokens: 2000, // Faster token generation, prevents overload
       },
     };
 
-    const res = await fetch(url, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(payload),
-    });
+    // Cascade of available models confirmed active in your Google project
+    const modelsToTry = ['gemini-2.5-flash', 'gemini-flash-latest', 'gemini-2.5-flash-lite', 'gemini-pro-latest'];
+    let lastError = '';
 
-    if (!res.ok) {
-      const errorData = await res.json().catch(() => ({}));
-      const msg = errorData.error?.message || `HTTP ${res.status} Error from Google Gemini`;
-      throw new Error(msg);
+    for (let i = 0; i < modelsToTry.length; i++) {
+      const model = modelsToTry[i];
+      try {
+        console.log(`[Gemini Live] Requesting ${model}...`);
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(finalKey)}`;
+
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': finalKey,
+          },
+          body: JSON.stringify(payload),
+        });
+
+        // If Google server is overloaded (503) or rate-limited (429), pause and try the next model
+        if (res.status === 503 || res.status === 429) {
+          console.warn(`[Gemini Live] ${model} returned ${res.status}. Falling back to next model...`);
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+          continue;
+        }
+
+        if (!res.ok) {
+          const errorData = await res.json().catch(() => ({}));
+          throw new Error(errorData.error?.message || `HTTP ${res.status} Error`);
+        }
+
+        const data = await res.json();
+        const candidate = data.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (candidate && candidate.trim().length > 0) {
+          console.log(`[Gemini Live] Successfully generated content using ${model}`);
+          return candidate.trim();
+        }
+      } catch (err: any) {
+        lastError = err.message || String(err);
+        console.warn(`[Gemini Live] Failed on ${model}: ${lastError}`);
+      }
     }
 
-    const data = await res.json();
-    const candidate = data.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!candidate || candidate.trim().length === 0) {
-      throw new Error('Gemini returned an empty response. Please check your prompt.');
-    }
-
-    return candidate.trim();
+    throw new Error(
+      lastError.includes('503') || lastError.includes('overloaded')
+        ? 'Google Gemini servers are currently experiencing peak traffic. Please click Synthesize again in a few moments.'
+        : `Gemini synthesis error: ${lastError}`
+    );
   };
 
   // =========================================================================
@@ -496,7 +517,7 @@ Be comprehensive, humanized, and output structured tables where appropriate.`;
           )
         );
 
-        // Gentle pause between generation calls
+        // Polite pause between generation calls
         await new Promise((resolve) => setTimeout(resolve, 800));
       }
 
@@ -1119,4 +1140,4 @@ INSTRUCTIONS:
       </div>
     </div>
   );
-};
+};--- END OF FILE text/plain ---
