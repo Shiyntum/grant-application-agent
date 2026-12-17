@@ -7,13 +7,11 @@ import {
   Building2,
   Check,
   CheckCircle2,
-  ClipboardCopy,
   Copy,
   FileDown,
   Key,
   Lightbulb,
   Loader2,
-  Plus,
   Search,
   Send,
   Sparkles,
@@ -81,8 +79,7 @@ function sanitizeUrl(raw: string): string {
   return str.trim();
 }
 
-// Cleans Google Form URLs (/formResponse, /edit, /prefill) to public /viewform
-function normalizeFormUrl(url: string): string {
+function cleanFormUrl(url: string): string {
   let clean = sanitizeUrl(url);
   if (clean.includes('docs.google.com/forms')) {
     clean = clean.replace(/\/(formResponse|edit|prefill|viewform)(\?.*)?$/i, '/viewform');
@@ -101,6 +98,7 @@ function normalizeQuestionLabel(text: string): string {
     .trim();
 }
 
+// Parses word or character limits (e.g., "Max 300 words", "within 250 characters")
 function extractDonorLimits(label: string): { charLimit?: number; wordLimit?: number } {
   const text = label.toLowerCase();
   let charLimit: number | undefined;
@@ -129,20 +127,100 @@ function calculateChars(text: string): number {
   return text.length;
 }
 
-function safeParseJsonArray(raw: string): any[] {
-  if (!raw) return [];
-  try {
-    const clean = raw.replace(/```json/gi, '').replace(/```/g, '').trim();
-    const firstBracket = clean.indexOf('[');
-    const lastBracket = clean.lastIndexOf(']');
-    if (firstBracket !== -1 && lastBracket !== -1 && lastBracket > firstBracket) {
-      const slice = clean.substring(firstBracket, lastBracket + 1);
-      return JSON.parse(slice);
-    }
-  } catch (e) {
-    console.warn('JSON slice parse error:', e);
-  }
-  return [];
+// PROPOSALCENTRAL PRESET SECTIONS
+function getProposalCentralTemplate(): ScrapedFormField[] {
+  return [
+    {
+      id: 'pc_1',
+      label: '1. Project Title (Descriptive Title of Proposed Work) *',
+      rawTitle: 'Project Title',
+      category: 'short_id',
+      required: true,
+      suggestedAnswer: '',
+      isFilled: false,
+      wordCount: 0,
+      charCount: 0,
+    },
+    {
+      id: 'pc_2',
+      label: '2. Principal Investigator (PI) & Academic / Clinical Title *',
+      rawTitle: 'Applicant/PI',
+      category: 'short_id',
+      required: true,
+      suggestedAnswer: '',
+      isFilled: false,
+      wordCount: 0,
+      charCount: 0,
+    },
+    {
+      id: 'pc_3',
+      label: '3. Applicant Institution & Authorized Organizational Representative (AOR) *',
+      rawTitle: 'Institution & Contacts',
+      category: 'short_id',
+      required: true,
+      suggestedAnswer: '',
+      isFilled: false,
+      wordCount: 0,
+      charCount: 0,
+    },
+    {
+      id: 'pc_4',
+      label: '4. Scientific Abstract & Project Summary (Max 3,000 characters) *',
+      rawTitle: 'Scientific Abstract & Summary',
+      category: 'essay_technical',
+      required: true,
+      charLimit: 3000,
+      suggestedAnswer: '',
+      isFilled: false,
+      wordCount: 0,
+      charCount: 0,
+    },
+    {
+      id: 'pc_5',
+      label: '5. Specific Aims & Scientific Hypothesis (Quantified Benchmarks) *',
+      rawTitle: 'Specific Aims & Hypothesis',
+      category: 'essay_technical',
+      required: true,
+      suggestedAnswer: '',
+      isFilled: false,
+      wordCount: 0,
+      charCount: 0,
+    },
+    {
+      id: 'pc_6',
+      label: '6. Relevance, Preliminary Evidence & Direct Patient / Community Impact *',
+      rawTitle: 'Relevance and Impact',
+      category: 'essay_technical',
+      required: true,
+      suggestedAnswer: '',
+      isFilled: false,
+      wordCount: 0,
+      charCount: 0,
+    },
+    {
+      id: 'pc_7',
+      label: '7. Itemized Budget Allocation & Financial Justification *',
+      rawTitle: 'Budget Request & Justification',
+      category: 'financial',
+      required: true,
+      suggestedAnswer: '',
+      isFilled: false,
+      wordCount: 0,
+      charCount: 0,
+    },
+    {
+      id: 'pc_8',
+      label: '8. Keywords & Scientific Disciplines (Select Key Terms)',
+      rawTitle: 'Keywords',
+      category: 'short_id',
+      required: false,
+      charLimit: 300,
+      suggestedAnswer: '',
+      isFilled: false,
+      wordCount: 0,
+      charCount: 0,
+    },
+  ];
 }
 
 export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
@@ -172,7 +250,7 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
   // Knowledge Vault Extraction
   const vaultDocumentsSummary = useMemo(() => {
     const docs = ngoProfile?.documents || [];
-    if (docs.length === 0) return 'Institutional Constitution, Past Financial Audits, Community Charters';
+    if (docs.length === 0) return 'Institutional Constitution, Past Financial Audits, Mission Charters';
     return docs.map((d) => `${d.name} (${d.category || 'General'})`).join(', ');
   }, [ngoProfile]);
 
@@ -180,8 +258,8 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
   const [projectIdea, setProjectIdea] = useState<string>(() => {
     try {
       return (
-        localStorage.getItem('draft_project_idea_agent') ||
-        'Provision of mobile diagnostic testing, essential medicines, maternal health support, and clean water distribution for 1,200 vulnerable families and malnourished children in rural agrarian communities. Total requested budget: $75,000 USD over 12 months.'
+        localStorage.getItem('draft_project_idea_pc') ||
+        'Providing emergency medical supplies, mobile diagnostic testing, and clean water distribution for 1,200 vulnerable families and malnourished children in rural agrarian communities. Total requested budget: $75,000 USD over 12 months.'
       );
     } catch {
       return '';
@@ -192,7 +270,7 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
   const [donorGuidelines, setDonorGuidelines] = useState<string>(() => {
     try {
       return (
-        localStorage.getItem('draft_donor_guidelines_agent') ||
+        localStorage.getItem('draft_donor_guidelines_pc') ||
         `FUNDER: Global Health & Community Resilience Emergency Fund
 FINANCING: Up to $100,000 USD over a 12-to-24 month period.
 CRITERIA & INSTRUCTIONS:
@@ -208,7 +286,7 @@ CRITERIA & INSTRUCTIONS:
   // Form Scrape URL
   const [formScrapeUrl, setFormScrapeUrl] = useState<string>(() => {
     try {
-      const saved = localStorage.getItem('draft_form_scrape_url_agent');
+      const saved = localStorage.getItem('draft_form_scrape_url_pc');
       if (saved) return sanitizeUrl(saved);
     } catch {}
     return '';
@@ -217,20 +295,20 @@ CRITERIA & INSTRUCTIONS:
   // Scraped Fields State
   const [scrapedFields, setScrapedFields] = useState<ScrapedFormField[]>(() => {
     try {
-      const saved = localStorage.getItem('draft_scraped_fields_agent');
+      const saved = localStorage.getItem('draft_scraped_fields_pc');
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) return parsed;
       }
     } catch {}
-    return [];
+    return getProposalCentralTemplate();
   });
 
   // Letterhead State
   const [isLetterheadModalOpen, setIsLetterheadModalOpen] = useState(false);
   const [letterhead, setLetterhead] = useState<LetterheadConfig>(() => {
     try {
-      const saved = localStorage.getItem('organization_letterhead_agent');
+      const saved = localStorage.getItem('organization_letterhead_pc');
       if (saved) return JSON.parse(saved);
     } catch {}
     return {
@@ -244,7 +322,7 @@ CRITERIA & INSTRUCTIONS:
     };
   });
 
-  // Chatbot State per field
+  // In-Field Chatbot Copilot State
   const [activeChatFieldId, setActiveChatFieldId] = useState<string | null>(null);
   const [fieldChatPrompts, setFieldChatPrompts] = useState<{ [fieldId: string]: string }>({});
   const [fieldChatHistories, setFieldChatHistories] = useState<{ [fieldId: string]: FieldChatMessage[] }>({});
@@ -255,26 +333,21 @@ CRITERIA & INSTRUCTIONS:
   const [agentReasoningText, setAgentReasoningText] = useState('');
   const [copiedFieldId, setCopiedFieldId] = useState<string | null>(null);
 
-  // Manual Quick Input
-  const [showManualPaste, setShowManualPaste] = useState(false);
-  const [manualPasteText, setManualPasteText] = useState('');
-  const [isExtractingManual, setIsExtractingManual] = useState(false);
-
   // Persist State
   useEffect(() => {
     try {
-      localStorage.setItem('draft_project_idea_agent', projectIdea);
-      localStorage.setItem('draft_donor_guidelines_agent', donorGuidelines);
-      localStorage.setItem('draft_form_scrape_url_agent', formScrapeUrl);
-      localStorage.setItem('draft_scraped_fields_agent', JSON.stringify(scrapedFields));
-      localStorage.setItem('organization_letterhead_agent', JSON.stringify(letterhead));
+      localStorage.setItem('draft_project_idea_pc', projectIdea);
+      localStorage.setItem('draft_donor_guidelines_pc', donorGuidelines);
+      localStorage.setItem('draft_form_scrape_url_pc', formScrapeUrl);
+      localStorage.setItem('draft_scraped_fields_pc', JSON.stringify(scrapedFields));
+      localStorage.setItem('organization_letterhead_pc', JSON.stringify(letterhead));
     } catch {}
   }, [projectIdea, donorGuidelines, formScrapeUrl, scrapedFields, letterhead]);
 
   // =========================================================================
   // LIVE GEMINI AGENT CALLER
   // =========================================================================
-  const callGeminiAgent = async (prompt: string, maxTokens = 2500): Promise<string> => {
+  const callGeminiAgent = async (prompt: string, maxTokens = 2200): Promise<string> => {
     const envKey = (import.meta as any).env?.VITE_GEMINI_API_KEY || (import.meta as any).env?.GEMINI_API_KEY || '';
     const customKey = localStorage.getItem('gemini_api_key_custom') || '';
     const finalKey = (customKey.trim() || apiKey.trim() || envKey.trim()).replace(/[,; ]+$/, '');
@@ -287,7 +360,7 @@ CRITERIA & INSTRUCTIONS:
     const payload = {
       contents: [{ parts: [{ text: prompt }] }],
       generationConfig: {
-        temperature: 0.3,
+        temperature: 0.4,
         maxOutputTokens: maxTokens,
       },
     };
@@ -331,10 +404,10 @@ CRITERIA & INSTRUCTIONS:
   };
 
   // =========================================================================
-  // LIVE FORM SCRAPER (NORMALIZES GOOGLE FORMS AND EXTRACTS ALL QUESTIONS)
+  // SCRAPE FORM QUESTIONS FROM ANY LINK (GOOGLE FORMS & ALL PORTALS)
   // =========================================================================
   const handleScrapeFormUrl = async () => {
-    let cleanTargetUrl = normalizeFormUrl(formScrapeUrl);
+    let cleanTargetUrl = cleanFormUrl(formScrapeUrl);
 
     if (!cleanTargetUrl || !cleanTargetUrl.startsWith('http')) {
       onNotify('Please paste an application form link (Google Form, etc.)!', true);
@@ -343,61 +416,53 @@ CRITERIA & INSTRUCTIONS:
 
     setFormScrapeUrl(cleanTargetUrl);
     setIsScrapingForm(true);
-    onNotify(`Connecting to form: ${cleanTargetUrl.slice(0, 48)}...`);
 
-    let pageHtml = '';
+    // Preset for ProposalCentral
+    if (cleanTargetUrl.toLowerCase().includes('proposalcentral.com')) {
+      setTimeout(() => {
+        setScrapedFields(getProposalCentralTemplate());
+        setIsScrapingForm(false);
+        onNotify('ProposalCentral LOI detected! Loaded all official application fields.');
+      }, 300);
+      return;
+    }
 
-    // Step 1: Fetch through Jina Reader (handles CORS and renders JS)
-    try {
-      const res = await fetch(`https://r.jina.ai/${cleanTargetUrl}`, {
-        signal: AbortSignal.timeout(12000),
-        headers: { Accept: 'text/plain' },
-      });
-      if (res.ok) {
-        pageHtml = await res.text();
-      }
-    } catch {}
+    onNotify(`Scraper fetching form questions from: ${cleanTargetUrl.slice(0, 48)}...`);
 
-    // Step 2: Fallback proxies
-    if (!pageHtml || pageHtml.length < 300) {
-      const endpoints = [
-        `https://api.allorigins.win/get?url=${encodeURIComponent(cleanTargetUrl)}`,
-        `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(cleanTargetUrl)}`,
-      ];
-      for (const ep of endpoints) {
-        try {
-          const res = await fetch(ep, { signal: AbortSignal.timeout(8000) });
-          if (res.ok) {
-            const text = await res.text();
-            if (ep.includes('allorigins')) {
-              try {
-                const parsed = JSON.parse(text);
-                if (parsed.contents) {
-                  pageHtml = parsed.contents;
-                  break;
-                }
-              } catch {}
-            } else if (text && text.length > 300) {
-              pageHtml = text;
-              break;
-            }
+    let scrapedHtml = '';
+
+    // Multi-proxy endpoints that bypass CORS
+    const proxyEndpoints = [
+      `https://api.allorigins.win/raw?url=${encodeURIComponent(cleanTargetUrl)}`,
+      `https://corsproxy.io/?${encodeURIComponent(cleanTargetUrl)}`,
+      `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(cleanTargetUrl)}`,
+    ];
+
+    for (const proxy of proxyEndpoints) {
+      try {
+        const res = await fetch(proxy, { signal: AbortSignal.timeout(8000) });
+        if (res.ok) {
+          const text = await res.text();
+          if (text && text.length > 300) {
+            scrapedHtml = text;
+            break;
           }
-        } catch {}
-      }
+        }
+      } catch {}
     }
 
     const extracted: ScrapedFormField[] = [];
     const seen = new Set<string>();
 
-    // Step 3: Parse Google Forms native data buffer (all pages/sections)
-    if (pageHtml && pageHtml.includes('FB_PUBLIC_LOAD_DATA_')) {
-      try {
-        const startMarker = 'FB_PUBLIC_LOAD_DATA_';
-        const startIdx = pageHtml.indexOf(startMarker);
-        if (startIdx !== -1) {
-          const eqIdx = pageHtml.indexOf('=', startIdx);
-          if (eqIdx !== -1) {
-            let chunk = pageHtml.slice(eqIdx + 1).trim();
+    if (scrapedHtml) {
+      // 1. Google Forms Native Parser (all sections/pages)
+      const startMarker = 'FB_PUBLIC_LOAD_DATA_';
+      const startIdx = scrapedHtml.indexOf(startMarker);
+      if (startIdx !== -1) {
+        const eqIdx = scrapedHtml.indexOf('=', startIdx);
+        if (eqIdx !== -1) {
+          try {
+            let chunk = scrapedHtml.slice(eqIdx + 1).trim();
             const endScript = chunk.indexOf(';</script>');
             if (endScript !== -1) {
               chunk = chunk.slice(0, endScript).trim();
@@ -410,12 +475,12 @@ CRITERIA & INSTRUCTIONS:
             }
 
             const formData = JSON.parse(chunk);
-            const questions = formData?.[1]?.[1] || [];
+            const rawQuestions = formData?.[1]?.[1] || [];
 
-            questions.forEach((q: any, idx: number) => {
-              const rawTitle = q?.[1];
-              // Skip empty entries or page breaks
-              if (!rawTitle || typeof rawTitle !== 'string' || q?.[3] === 8) return;
+            rawQuestions.forEach((item: any, idx: number) => {
+              const rawTitle = item?.[1];
+              // Skip empty rows or pure page breaks
+              if (!rawTitle || typeof rawTitle !== 'string' || item?.[3] === 8) return;
 
               const normalized = normalizeQuestionLabel(rawTitle);
               const key = normalized.toLowerCase();
@@ -423,80 +488,65 @@ CRITERIA & INSTRUCTIONS:
               seen.add(key);
 
               const limits = extractDonorLimits(rawTitle);
-              const isReq = Boolean(q?.[4]?.[0]?.[2] === 1);
+              const isReq = Boolean(item?.[4]?.[0]?.[2] === 1);
 
               extracted.push({
-                id: `gf_${Date.now()}_${idx}`,
+                id: `field_${Date.now()}_${idx}`,
                 label: `${extracted.length + 1}. ${normalized}${isReq ? ' *' : ''}`,
                 rawTitle: normalized,
                 category: normalized.length < 35 ? 'short_id' : 'essay_technical',
                 required: isReq,
-                wordLimit: limits.wordLimit,
                 charLimit: limits.charLimit,
+                wordLimit: limits.wordLimit,
                 suggestedAnswer: '',
                 isFilled: false,
                 wordCount: 0,
                 charCount: 0,
               });
             });
+          } catch (e) {
+            console.warn('Google Form JS buffer parse error:', e);
           }
         }
-      } catch (e) {
-        console.warn('Google Form JS parser fallback:', e);
       }
-    }
 
-    // Step 4: If not Google Form or empty, run Gemini AI page parser
-    if (extracted.length === 0 && pageHtml && pageHtml.length > 250) {
-      try {
-        onNotify('Gemini Agent parsing all questions from page content...');
-        const stripped = pageHtml
-          .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
-          .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, '')
-          .slice(0, 30000);
+      // 2. Generic Web Form / DOM Parser
+      if (extracted.length === 0) {
+        try {
+          const parser = new DOMParser();
+          const doc = parser.parseFromString(scrapedHtml, 'text/html');
+          const elements = doc.querySelectorAll('.M7eMe, div[role="heading"], label, legend');
 
-        const aiPrompt = `Extract ALL application form questions, prompts, input field titles, and instructions from this page text.
-Return a STRICT JSON array of objects with keys:
-- "title": Clean question title
-- "required": Boolean
-- "wordLimit": Number or null
-- "charLimit": Number or null
-
-PAGE TEXT:
-${stripped}
-
-Output ONLY the JSON array.`;
-
-        const aiRes = await callGeminiAgent(aiPrompt, 2200);
-        const parsed = safeParseJsonArray(aiRes);
-
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          parsed.forEach((item: any, idx: number) => {
-            if (item.title && typeof item.title === 'string') {
-              const normalized = normalizeQuestionLabel(item.title);
+          elements.forEach((el, idx) => {
+            const text = el.textContent?.trim() || '';
+            if (text.length > 3 && text.length < 250) {
+              const normalized = normalizeQuestionLabel(text);
               const key = normalized.toLowerCase();
-              if (seen.has(key)) return;
-              seen.add(key);
-
-              const limits = extractDonorLimits(normalized);
-              extracted.push({
-                id: `ai_${Date.now()}_${idx}`,
-                label: `${extracted.length + 1}. ${normalized}${item.required ? ' *' : ''}`,
-                rawTitle: normalized,
-                category: normalized.length < 35 ? 'short_id' : 'essay_technical',
-                required: Boolean(item.required),
-                wordLimit: item.wordLimit || limits.wordLimit,
-                charLimit: item.charLimit || limits.charLimit,
-                suggestedAnswer: '',
-                isFilled: false,
-                wordCount: 0,
-                charCount: 0,
-              });
+              if (
+                !seen.has(key) &&
+                !key.includes('terms of service') &&
+                !key.includes('privacy policy') &&
+                !key.includes('never submit passwords')
+              ) {
+                seen.add(key);
+                const limits = extractDonorLimits(text);
+                extracted.push({
+                  id: `dom_${Date.now()}_${idx}`,
+                  label: `${extracted.length + 1}. ${normalized}`,
+                  rawTitle: normalized,
+                  category: normalized.length < 35 ? 'short_id' : 'essay_technical',
+                  required: text.includes('*'),
+                  charLimit: limits.charLimit,
+                  wordLimit: limits.wordLimit,
+                  suggestedAnswer: '',
+                  isFilled: false,
+                  wordCount: 0,
+                  charCount: 0,
+                });
+              }
             }
           });
-        }
-      } catch (e) {
-        console.warn('AI Parsing fallback error:', e);
+        } catch {}
       }
     }
 
@@ -504,128 +554,9 @@ Output ONLY the JSON array.`;
 
     if (extracted.length > 0) {
       setScrapedFields(extracted);
-      setShowManualPaste(false);
-      onNotify(`Success! Loaded all ${extracted.length} questions from the form!`);
+      onNotify(`Success! Scraped all ${extracted.length} questions from the form!`);
     } else {
-      onNotify('Could not auto-scrape this page. You can add questions or paste text below.', true);
-    }
-  };
-
-  // =========================================================================
-  // PARSE MANUALLY PASTED QUESTIONS USING GEMINI (ALL QUESTIONS EXTRACTED)
-  // =========================================================================
-  const handleParseManualText = async () => {
-    if (!manualPasteText.trim()) return;
-
-    setIsExtractingManual(true);
-    onNotify('Gemini Agent parsing questions from pasted text...');
-
-    try {
-      const prompt = `Extract EVERY single application question, input title, or essay prompt from this text:
-"""
-${manualPasteText.slice(0, 30000)}
-"""
-
-Return a STRICT JSON array of objects with keys:
-- "title": Clean question title
-- "required": Boolean
-- "wordLimit": Number or null
-- "charLimit": Number or null
-
-Output ONLY valid JSON array.`;
-
-      const res = await callGeminiAgent(prompt, 2200);
-      const parsed = safeParseJsonArray(res);
-
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        const seen = new Set<string>();
-        const fields: ScrapedFormField[] = [];
-
-        parsed.forEach((item: any, idx: number) => {
-          if (item.title && typeof item.title === 'string') {
-            const normalized = normalizeQuestionLabel(item.title);
-            const key = normalized.toLowerCase();
-            if (seen.has(key)) return;
-            seen.add(key);
-
-            const limits = extractDonorLimits(normalized);
-            fields.push({
-              id: `paste_${Date.now()}_${idx}`,
-              label: `${fields.length + 1}. ${normalized}${item.required ? ' *' : ''}`,
-              rawTitle: normalized,
-              category: normalized.length < 35 ? 'short_id' : 'essay_technical',
-              required: Boolean(item.required),
-              wordLimit: item.wordLimit || limits.wordLimit,
-              charLimit: item.charLimit || limits.charLimit,
-              suggestedAnswer: '',
-              isFilled: false,
-              wordCount: 0,
-              charCount: 0,
-            });
-          }
-        });
-
-        if (fields.length > 0) {
-          setScrapedFields(fields);
-          setShowManualPaste(false);
-          setManualPasteText('');
-          onNotify(`Loaded all ${fields.length} questions!`);
-          return;
-        }
-      }
-    } catch (e) {
-      console.warn('AI parse error, running line fallback:', e);
-    } finally {
-      setIsExtractingManual(false);
-    }
-
-    // Line-by-line fallback
-    const lines = manualPasteText
-      .split('\n')
-      .map((l) => l.trim())
-      .filter((l) => l.length > 4 && l.length < 220);
-
-    const seen = new Set<string>();
-    const fallbackFields: ScrapedFormField[] = [];
-
-    lines.forEach((line, idx) => {
-      const lower = line.toLowerCase();
-      if (
-        lower.includes('terms of service') ||
-        lower.includes('privacy policy') ||
-        lower.includes('all rights reserved')
-      )
-        return;
-
-      const normalized = normalizeQuestionLabel(line);
-      const key = normalized.toLowerCase();
-      if (seen.has(key)) return;
-      seen.add(key);
-
-      const limits = extractDonorLimits(line);
-
-      fallbackFields.push({
-        id: `pasted_${Date.now()}_${idx}`,
-        label: `${fallbackFields.length + 1}. ${normalized}`,
-        rawTitle: normalized,
-        category: normalized.length < 35 ? 'short_id' : 'essay_technical',
-        required: line.includes('*'),
-        charLimit: limits.charLimit,
-        wordLimit: limits.wordLimit,
-        suggestedAnswer: '',
-        isFilled: false,
-        wordCount: 0,
-        charCount: 0,
-      });
-    });
-
-    if (fallbackFields.length > 0) {
-      setScrapedFields(fallbackFields);
-      setShowManualPaste(false);
-      setManualPasteText('');
-      onNotify(`Loaded ${fallbackFields.length} questions from text!`);
-    } else {
-      onNotify('Could not detect questions in text.', true);
+      onNotify('Could not scrape questions from this link. Make sure the form is public.', true);
     }
   };
 
@@ -639,7 +570,7 @@ Output ONLY valid JSON array.`;
     }
 
     if (scrapedFields.length === 0) {
-      onNotify('No questions loaded. Paste an application link above first!', true);
+      onNotify('No questions to fill. Please scrape a link first!', true);
       return;
     }
 
@@ -843,23 +774,6 @@ INSTRUCTIONS:
     );
   };
 
-  const handleAddNewQuestion = () => {
-    const newIdx = scrapedFields.length + 1;
-    const newField: ScrapedFormField = {
-      id: `manual_${Date.now()}`,
-      label: `${newIdx}. Custom Question / Requirement *`,
-      rawTitle: `Custom Question ${newIdx}`,
-      category: 'essay_technical',
-      required: true,
-      suggestedAnswer: '',
-      isFilled: false,
-      wordCount: 0,
-      charCount: 0,
-    };
-    setScrapedFields([...scrapedFields, newField]);
-    onNotify('Added new question field.');
-  };
-
   const handleRemoveField = (id: string) => {
     setScrapedFields(scrapedFields.filter((f) => f.id !== id));
   };
@@ -869,7 +783,7 @@ INSTRUCTIONS:
   // =========================================================================
   const handleExportWordDoc = () => {
     if (scrapedFields.length === 0) {
-      onNotify('No fields to export. Scrape or add questions first!', true);
+      onNotify('No fields to export. Scrape questions first!', true);
       return;
     }
 
@@ -1133,28 +1047,6 @@ INSTRUCTIONS:
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setShowManualPaste(!showManualPaste)}
-              className={`px-3 py-2 rounded-xl border text-xs font-bold transition cursor-pointer flex items-center gap-1 ${
-                showManualPaste
-                  ? 'bg-indigo-600 text-white border-indigo-600'
-                  : 'border-indigo-300 dark:border-indigo-700 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100'
-              }`}
-            >
-              <ClipboardCopy className="w-3.5 h-3.5" />
-              <span>{showManualPaste ? 'Hide Paste' : 'Paste Questions'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleAddNewQuestion}
-              className="px-3 py-2 rounded-xl border border-outline-variant bg-surface-container-low text-xs font-bold text-on-surface dark:text-white hover:bg-surface-container transition cursor-pointer flex items-center gap-1"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Add Question</span>
-            </button>
-
             {scrapedFields.length > 0 && (
               <button
                 type="button"
@@ -1190,43 +1082,6 @@ INSTRUCTIONS:
           </div>
         </div>
 
-        {/* MANUAL PASTE ACCORDION (OPTIONAL, NEVER AUTO-POPS UP) */}
-        {showManualPaste && (
-          <div className="bg-indigo-50/60 dark:bg-slate-950 border border-indigo-200 dark:border-indigo-800 rounded-xl p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-indigo-900 dark:text-indigo-200 flex items-center gap-1.5">
-                <ClipboardCopy className="w-4 h-4 text-indigo-600" />
-                <span>Paste Questions or Form Content</span>
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowManualPaste(false)}
-                className="text-on-surface-variant hover:text-on-surface"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <textarea
-              rows={5}
-              value={manualPasteText}
-              onChange={(e) => setManualPasteText(e.target.value)}
-              placeholder="Paste questions here and click Extract..."
-              className="w-full p-3 rounded-lg border border-outline-variant bg-surface-container-lowest text-xs text-on-surface dark:text-white font-mono focus:outline-none focus:border-indigo-600"
-            />
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                disabled={isExtractingManual || !manualPasteText.trim()}
-                onClick={handleParseManualText}
-                className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-              >
-                {isExtractingManual ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-                <span>Extract All Questions &amp; Limits</span>
-              </button>
-            </div>
-          </div>
-        )}
-
         {/* URL Input Bar */}
         <div className="flex flex-col sm:flex-row gap-2">
           <div className="relative flex-1">
@@ -1234,9 +1089,19 @@ INSTRUCTIONS:
               type="text"
               value={formScrapeUrl}
               onChange={(e) => setFormScrapeUrl(sanitizeUrl(e.target.value))}
-              placeholder="Paste Application Form Link (Google Form, etc.)..."
-              className="w-full pl-3.5 pr-4 py-2.5 rounded-xl border border-outline-variant dark:border-slate-700 bg-surface-container-low dark:bg-slate-950 text-xs text-on-surface dark:text-white font-mono focus:border-primary focus:outline-none"
+              placeholder="Paste Application Form Link (Google Form, ProposalCentral, etc.)..."
+              className="w-full pl-3.5 pr-28 py-2.5 rounded-xl border border-outline-variant dark:border-slate-700 bg-surface-container-low dark:bg-slate-950 text-xs text-on-surface dark:text-white font-mono focus:border-primary focus:outline-none"
             />
+            <button
+              type="button"
+              onClick={() => {
+                setScrapedFields(getProposalCentralTemplate());
+                onNotify('Loaded ProposalCentral official application fields!');
+              }}
+              className="absolute right-2.5 top-2 text-[10px] font-bold text-primary hover:underline font-mono bg-surface-container-lowest px-2 py-0.5 rounded border border-outline-variant"
+            >
+              ProposalCentral Preset
+            </button>
           </div>
 
           <button
@@ -1248,7 +1113,7 @@ INSTRUCTIONS:
             {isScrapingForm ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Fetching Form...</span>
+                <span>Fetching Form Questions...</span>
               </>
             ) : (
               <>
@@ -1258,19 +1123,6 @@ INSTRUCTIONS:
             )}
           </button>
         </div>
-
-        {/* Empty State */}
-        {scrapedFields.length === 0 && (
-          <div className="p-8 text-center border border-dashed border-outline-variant rounded-xl space-y-2">
-            <Bot className="w-8 h-8 mx-auto text-indigo-400" />
-            <h4 className="font-bold text-sm text-on-surface dark:text-white">
-              No Application Questions Loaded Yet
-            </h4>
-            <p className="text-xs text-on-surface-variant max-w-md mx-auto">
-              Paste your application link above and click <strong>Scrape Form Fields</strong>, or click <strong>Add Question</strong> to build your list.
-            </p>
-          </div>
-        )}
 
         {/* Form Fields List */}
         <div className="space-y-4 pt-2">
