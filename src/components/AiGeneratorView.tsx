@@ -81,12 +81,12 @@ function sanitizeUrl(raw: string): string {
   return str.trim();
 }
 
-function normalizeGoogleFormUrl(url: string): string {
+// Cleans Google Form URLs (/formResponse, /edit, /prefill) to public /viewform
+function normalizeFormUrl(url: string): string {
   let clean = sanitizeUrl(url);
   if (clean.includes('docs.google.com/forms')) {
-    clean = clean.replace(/\/edit(\?.*)?$/i, '/viewform');
-    clean = clean.replace(/\/prefill(\?.*)?$/i, '/viewform');
-    if (!clean.includes('/viewform')) {
+    clean = clean.replace(/\/(formResponse|edit|prefill|viewform)(\?.*)?$/i, '/viewform');
+    if (!clean.endsWith('/viewform')) {
       clean = clean.replace(/\/?$/, '/viewform');
     }
   }
@@ -129,7 +129,6 @@ function calculateChars(text: string): number {
   return text.length;
 }
 
-// Safely extracts nested JSON from arbitrary AI responses
 function safeParseJsonArray(raw: string): any[] {
   if (!raw) return [];
   try {
@@ -141,7 +140,7 @@ function safeParseJsonArray(raw: string): any[] {
       return JSON.parse(slice);
     }
   } catch (e) {
-    console.warn('JSON array slice parse error:', e);
+    console.warn('JSON slice parse error:', e);
   }
   return [];
 }
@@ -256,10 +255,10 @@ CRITERIA & INSTRUCTIONS:
   const [agentReasoningText, setAgentReasoningText] = useState('');
   const [copiedFieldId, setCopiedFieldId] = useState<string | null>(null);
 
-  // In-line Quick Text Box (No intrusive popup modal)
-  const [showInlinePaste, setShowInlinePaste] = useState(false);
-  const [inlinePasteText, setInlinePasteText] = useState('');
-  const [isExtractingInline, setIsExtractingInline] = useState(false);
+  // Manual Quick Input
+  const [showManualPaste, setShowManualPaste] = useState(false);
+  const [manualPasteText, setManualPasteText] = useState('');
+  const [isExtractingManual, setIsExtractingManual] = useState(false);
 
   // Persist State
   useEffect(() => {
@@ -332,35 +331,35 @@ CRITERIA & INSTRUCTIONS:
   };
 
   // =========================================================================
-  // BULLETPROOF FORM SCRAPER (GOOGLE FORMS & ALL PUBLIC WEB PAGES)
+  // LIVE FORM SCRAPER (NORMALIZES GOOGLE FORMS AND EXTRACTS ALL QUESTIONS)
   // =========================================================================
   const handleScrapeFormUrl = async () => {
-    let cleanTargetUrl = normalizeGoogleFormUrl(formScrapeUrl);
+    let cleanTargetUrl = normalizeFormUrl(formScrapeUrl);
 
     if (!cleanTargetUrl || !cleanTargetUrl.startsWith('http')) {
-      onNotify('Please enter a valid application form link!', true);
+      onNotify('Please paste an application form link (Google Form, etc.)!', true);
       return;
     }
 
     setFormScrapeUrl(cleanTargetUrl);
     setIsScrapingForm(true);
-    onNotify(`Scraper fetching form: ${cleanTargetUrl.slice(0, 48)}...`);
+    onNotify(`Connecting to form: ${cleanTargetUrl.slice(0, 48)}...`);
 
-    let pageContent = '';
+    let pageHtml = '';
 
-    // Step 1: Try Jina Reader
+    // Step 1: Fetch through Jina Reader (handles CORS and renders JS)
     try {
-      const jinaRes = await fetch(`https://r.jina.ai/${cleanTargetUrl}`, {
-        signal: AbortSignal.timeout(10000),
+      const res = await fetch(`https://r.jina.ai/${cleanTargetUrl}`, {
+        signal: AbortSignal.timeout(12000),
         headers: { Accept: 'text/plain' },
       });
-      if (jinaRes.ok) {
-        pageContent = await jinaRes.text();
+      if (res.ok) {
+        pageHtml = await res.text();
       }
     } catch {}
 
-    // Step 2: Try Proxies
-    if (!pageContent || pageContent.length < 300) {
+    // Step 2: Fallback proxies
+    if (!pageHtml || pageHtml.length < 300) {
       const endpoints = [
         `https://api.allorigins.win/get?url=${encodeURIComponent(cleanTargetUrl)}`,
         `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(cleanTargetUrl)}`,
@@ -374,12 +373,12 @@ CRITERIA & INSTRUCTIONS:
               try {
                 const parsed = JSON.parse(text);
                 if (parsed.contents) {
-                  pageContent = parsed.contents;
+                  pageHtml = parsed.contents;
                   break;
                 }
               } catch {}
             } else if (text && text.length > 300) {
-              pageContent = text;
+              pageHtml = text;
               break;
             }
           }
@@ -390,15 +389,15 @@ CRITERIA & INSTRUCTIONS:
     const extracted: ScrapedFormField[] = [];
     const seen = new Set<string>();
 
-    // Step 3: Google Forms Native Data Parser (Fixed without non-greedy regex truncation)
-    if (pageContent && pageContent.includes('FB_PUBLIC_LOAD_DATA_')) {
+    // Step 3: Parse Google Forms native data buffer (all pages/sections)
+    if (pageHtml && pageHtml.includes('FB_PUBLIC_LOAD_DATA_')) {
       try {
         const startMarker = 'FB_PUBLIC_LOAD_DATA_';
-        const startIdx = pageContent.indexOf(startMarker);
+        const startIdx = pageHtml.indexOf(startMarker);
         if (startIdx !== -1) {
-          const eqIdx = pageContent.indexOf('=', startIdx);
+          const eqIdx = pageHtml.indexOf('=', startIdx);
           if (eqIdx !== -1) {
-            let chunk = pageContent.slice(eqIdx + 1).trim();
+            let chunk = pageHtml.slice(eqIdx + 1).trim();
             const endScript = chunk.indexOf(';</script>');
             if (endScript !== -1) {
               chunk = chunk.slice(0, endScript).trim();
@@ -415,6 +414,7 @@ CRITERIA & INSTRUCTIONS:
 
             questions.forEach((q: any, idx: number) => {
               const rawTitle = q?.[1];
+              // Skip empty entries or page breaks
               if (!rawTitle || typeof rawTitle !== 'string' || q?.[3] === 8) return;
 
               const normalized = normalizeQuestionLabel(rawTitle);
@@ -442,15 +442,15 @@ CRITERIA & INSTRUCTIONS:
           }
         }
       } catch (e) {
-        console.warn('Native Google Form extraction fallback to Gemini:', e);
+        console.warn('Google Form JS parser fallback:', e);
       }
     }
 
-    // Step 4: If not Google Form or JS extraction empty, run Gemini AI Parser
-    if (extracted.length === 0 && pageContent && pageContent.length > 250) {
+    // Step 4: If not Google Form or empty, run Gemini AI page parser
+    if (extracted.length === 0 && pageHtml && pageHtml.length > 250) {
       try {
-        onNotify('Gemini Agent parsing all question elements from page...');
-        const stripped = pageContent
+        onNotify('Gemini Agent parsing all questions from page content...');
+        const stripped = pageHtml
           .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
           .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, '')
           .slice(0, 30000);
@@ -496,7 +496,7 @@ Output ONLY the JSON array.`;
           });
         }
       } catch (e) {
-        console.warn('AI Parsing error:', e);
+        console.warn('AI Parsing fallback error:', e);
       }
     }
 
@@ -504,27 +504,26 @@ Output ONLY the JSON array.`;
 
     if (extracted.length > 0) {
       setScrapedFields(extracted);
-      setShowInlinePaste(false);
-      onNotify(`Extracted all ${extracted.length} questions from the form!`);
+      setShowManualPaste(false);
+      onNotify(`Success! Loaded all ${extracted.length} questions from the form!`);
     } else {
-      setShowInlinePaste(true);
-      onNotify('This portal requires a logged-in session. Paste the text below to extract all questions!', true);
+      onNotify('Could not auto-scrape this page. You can add questions or paste text below.', true);
     }
   };
 
   // =========================================================================
-  // PARSE INLINE PASTED TEXT USING GEMINI (ZERO LIMITS ON QUESTION COUNT)
+  // PARSE MANUALLY PASTED QUESTIONS USING GEMINI (ALL QUESTIONS EXTRACTED)
   // =========================================================================
-  const handleParseInlineText = async () => {
-    if (!inlinePasteText.trim()) return;
+  const handleParseManualText = async () => {
+    if (!manualPasteText.trim()) return;
 
-    setIsExtractingInline(true);
-    onNotify('Gemini Agent analyzing pasted text to extract all questions...');
+    setIsExtractingManual(true);
+    onNotify('Gemini Agent parsing questions from pasted text...');
 
     try {
       const prompt = `Extract EVERY single application question, input title, or essay prompt from this text:
 """
-${inlinePasteText.slice(0, 30000)}
+${manualPasteText.slice(0, 30000)}
 """
 
 Return a STRICT JSON array of objects with keys:
@@ -568,20 +567,20 @@ Output ONLY valid JSON array.`;
 
         if (fields.length > 0) {
           setScrapedFields(fields);
-          setShowInlinePaste(false);
-          setInlinePasteText('');
-          onNotify(`Extracted all ${fields.length} questions from your text!`);
+          setShowManualPaste(false);
+          setManualPasteText('');
+          onNotify(`Loaded all ${fields.length} questions!`);
           return;
         }
       }
     } catch (e) {
-      console.warn('AI Parsing failed, running line-by-line fallback:', e);
+      console.warn('AI parse error, running line fallback:', e);
     } finally {
-      setIsExtractingInline(false);
+      setIsExtractingManual(false);
     }
 
     // Line-by-line fallback
-    const lines = inlinePasteText
+    const lines = manualPasteText
       .split('\n')
       .map((l) => l.trim())
       .filter((l) => l.length > 4 && l.length < 220);
@@ -594,7 +593,6 @@ Output ONLY valid JSON array.`;
       if (
         lower.includes('terms of service') ||
         lower.includes('privacy policy') ||
-        lower.includes('copyright') ||
         lower.includes('all rights reserved')
       )
         return;
@@ -623,16 +621,16 @@ Output ONLY valid JSON array.`;
 
     if (fallbackFields.length > 0) {
       setScrapedFields(fallbackFields);
-      setShowInlinePaste(false);
-      setInlinePasteText('');
-      onNotify(`Extracted ${fallbackFields.length} questions from text!`);
+      setShowManualPaste(false);
+      setManualPasteText('');
+      onNotify(`Loaded ${fallbackFields.length} questions from text!`);
     } else {
-      onNotify('Could not detect questions in pasted text. Make sure you pasted the questions.', true);
+      onNotify('Could not detect questions in text.', true);
     }
   };
 
   // =========================================================================
-  // AGENTIC AUTO-FILL USING THE PROJECT IDEA & DONOR LIMITS
+  // AUTO-FILL ALL FIELDS USING THE PROJECT IDEA & DONOR LIMITS
   // =========================================================================
   const handleAutoFillAllFields = async () => {
     if (!projectIdea.trim()) {
@@ -641,12 +639,12 @@ Output ONLY valid JSON array.`;
     }
 
     if (scrapedFields.length === 0) {
-      onNotify('No fields to fill. Please scrape a link or paste questions first!', true);
+      onNotify('No questions loaded. Paste an application link above first!', true);
       return;
     }
 
     setIsFillingFields(true);
-    onNotify('Gemini Agent is synthesizing answers tailored to your Project Idea...');
+    onNotify('Gemini Agent is synthesizing answers for all questions from your Idea...');
 
     const updatedFields: ScrapedFormField[] = [...scrapedFields];
 
@@ -970,7 +968,7 @@ INSTRUCTIONS:
             </span>
           </div>
           <p className="text-xs sm:text-sm text-on-surface-variant dark:text-slate-300">
-            Extracts all form questions from Google Forms &amp; portals, applies your Project Idea, respects limits, and offers in-field AI copilots.
+            Paste application links to load all questions, apply your Project Idea, respect donor word limits, and refine using in-field copilots.
           </p>
         </div>
 
@@ -1130,22 +1128,22 @@ INSTRUCTIONS:
               </span>
             </h3>
             <p className="text-xs text-on-surface-variant">
-              Paste the form link below to scrape all questions. Then click Auto-Fill to populate answers from your Idea.
+              Paste the form link below to load all questions. Click Auto-Fill to populate answers from your Idea.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setShowInlinePaste(!showInlinePaste)}
+              onClick={() => setShowManualPaste(!showManualPaste)}
               className={`px-3 py-2 rounded-xl border text-xs font-bold transition cursor-pointer flex items-center gap-1 ${
-                showInlinePaste
+                showManualPaste
                   ? 'bg-indigo-600 text-white border-indigo-600'
                   : 'border-indigo-300 dark:border-indigo-700 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100'
               }`}
             >
               <ClipboardCopy className="w-3.5 h-3.5" />
-              <span>{showInlinePaste ? 'Hide Paste Box' : 'Paste Form Text'}</span>
+              <span>{showManualPaste ? 'Hide Paste' : 'Paste Questions'}</span>
             </button>
 
             <button
@@ -1192,17 +1190,17 @@ INSTRUCTIONS:
           </div>
         </div>
 
-        {/* INLINE QUICK PASTE BOX (NEVER BLOCKS SCREEN) */}
-        {showInlinePaste && (
+        {/* MANUAL PASTE ACCORDION (OPTIONAL, NEVER AUTO-POPS UP) */}
+        {showManualPaste && (
           <div className="bg-indigo-50/60 dark:bg-slate-950 border border-indigo-200 dark:border-indigo-800 rounded-xl p-4 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-indigo-900 dark:text-indigo-200 flex items-center gap-1.5">
                 <ClipboardCopy className="w-4 h-4 text-indigo-600" />
-                <span>Paste Question Text from Protected Portal Screen (ProposalCentral, etc.)</span>
+                <span>Paste Questions or Form Content</span>
               </span>
               <button
                 type="button"
-                onClick={() => setShowInlinePaste(false)}
+                onClick={() => setShowManualPaste(false)}
                 className="text-on-surface-variant hover:text-on-surface"
               >
                 <X className="w-4 h-4" />
@@ -1210,19 +1208,19 @@ INSTRUCTIONS:
             </div>
             <textarea
               rows={5}
-              value={inlinePasteText}
-              onChange={(e) => setInlinePasteText(e.target.value)}
-              placeholder="Select questions on your portal screen (Ctrl + A then Ctrl + C), paste here, and click Extract..."
+              value={manualPasteText}
+              onChange={(e) => setManualPasteText(e.target.value)}
+              placeholder="Paste questions here and click Extract..."
               className="w-full p-3 rounded-lg border border-outline-variant bg-surface-container-lowest text-xs text-on-surface dark:text-white font-mono focus:outline-none focus:border-indigo-600"
             />
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                disabled={isExtractingInline || !inlinePasteText.trim()}
-                onClick={handleParseInlineText}
+                disabled={isExtractingManual || !manualPasteText.trim()}
+                onClick={handleParseManualText}
                 className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
-                {isExtractingInline ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                {isExtractingManual ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
                 <span>Extract All Questions &amp; Limits</span>
               </button>
             </div>
@@ -1236,7 +1234,7 @@ INSTRUCTIONS:
               type="text"
               value={formScrapeUrl}
               onChange={(e) => setFormScrapeUrl(sanitizeUrl(e.target.value))}
-              placeholder="Paste Application Form Link (Google Form, ProposalCentral, or any grant portal URL)..."
+              placeholder="Paste Application Form Link (Google Form, etc.)..."
               className="w-full pl-3.5 pr-4 py-2.5 rounded-xl border border-outline-variant dark:border-slate-700 bg-surface-container-low dark:bg-slate-950 text-xs text-on-surface dark:text-white font-mono focus:border-primary focus:outline-none"
             />
           </div>
@@ -1250,7 +1248,7 @@ INSTRUCTIONS:
             {isScrapingForm ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Agent Scraping Form...</span>
+                <span>Fetching Form...</span>
               </>
             ) : (
               <>
@@ -1269,7 +1267,7 @@ INSTRUCTIONS:
               No Application Questions Loaded Yet
             </h4>
             <p className="text-xs text-on-surface-variant max-w-md mx-auto">
-              Paste your application link above and click <strong>Scrape Form Fields</strong>, or click <strong>Paste Form Text</strong> above to add your questions directly.
+              Paste your application link above and click <strong>Scrape Form Fields</strong>, or click <strong>Add Question</strong> to build your list.
             </p>
           </div>
         )}
