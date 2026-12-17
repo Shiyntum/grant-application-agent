@@ -12,6 +12,7 @@ import {
   Key,
   Lightbulb,
   Loader2,
+  Plus,
   Search,
   Send,
   Sparkles,
@@ -98,7 +99,6 @@ function normalizeQuestionLabel(text: string): string {
     .trim();
 }
 
-// Parses word or character limits (e.g., "Max 300 words", "within 250 characters")
 function extractDonorLimits(label: string): { charLimit?: number; wordLimit?: number } {
   const text = label.toLowerCase();
   let charLimit: number | undefined;
@@ -127,7 +127,6 @@ function calculateChars(text: string): number {
   return text.length;
 }
 
-// PROPOSALCENTRAL PRESET SECTIONS
 function getProposalCentralTemplate(): ScrapedFormField[] {
   return [
     {
@@ -208,18 +207,6 @@ function getProposalCentralTemplate(): ScrapedFormField[] {
       wordCount: 0,
       charCount: 0,
     },
-    {
-      id: 'pc_8',
-      label: '8. Keywords & Scientific Disciplines (Select Key Terms)',
-      rawTitle: 'Keywords',
-      category: 'short_id',
-      required: false,
-      charLimit: 300,
-      suggestedAnswer: '',
-      isFilled: false,
-      wordCount: 0,
-      charCount: 0,
-    },
   ];
 }
 
@@ -254,12 +241,12 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
     return docs.map((d) => `${d.name} (${d.category || 'General'})`).join(', ');
   }, [ngoProfile]);
 
-  // Seed Project Idea State
+  // Project Idea State
   const [projectIdea, setProjectIdea] = useState<string>(() => {
     try {
       return (
-        localStorage.getItem('draft_project_idea_pc') ||
-        'Providing emergency medical supplies, mobile diagnostic testing, and clean water distribution for 1,200 vulnerable families and malnourished children in rural agrarian communities. Total requested budget: $75,000 USD over 12 months.'
+        localStorage.getItem('draft_project_idea_agent') ||
+        'Provision of mobile diagnostic testing, essential medicines, maternal health support, and clean water distribution for 1,200 vulnerable families and malnourished children in rural agrarian communities. Total requested budget: $75,000 USD over 12 months.'
       );
     } catch {
       return '';
@@ -270,7 +257,7 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
   const [donorGuidelines, setDonorGuidelines] = useState<string>(() => {
     try {
       return (
-        localStorage.getItem('draft_donor_guidelines_pc') ||
+        localStorage.getItem('draft_donor_guidelines_agent') ||
         `FUNDER: Global Health & Community Resilience Emergency Fund
 FINANCING: Up to $100,000 USD over a 12-to-24 month period.
 CRITERIA & INSTRUCTIONS:
@@ -286,7 +273,7 @@ CRITERIA & INSTRUCTIONS:
   // Form Scrape URL
   const [formScrapeUrl, setFormScrapeUrl] = useState<string>(() => {
     try {
-      const saved = localStorage.getItem('draft_form_scrape_url_pc');
+      const saved = localStorage.getItem('draft_form_scrape_url_agent');
       if (saved) return sanitizeUrl(saved);
     } catch {}
     return '';
@@ -295,7 +282,7 @@ CRITERIA & INSTRUCTIONS:
   // Scraped Fields State
   const [scrapedFields, setScrapedFields] = useState<ScrapedFormField[]>(() => {
     try {
-      const saved = localStorage.getItem('draft_scraped_fields_pc');
+      const saved = localStorage.getItem('draft_scraped_fields_agent');
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) return parsed;
@@ -308,7 +295,7 @@ CRITERIA & INSTRUCTIONS:
   const [isLetterheadModalOpen, setIsLetterheadModalOpen] = useState(false);
   const [letterhead, setLetterhead] = useState<LetterheadConfig>(() => {
     try {
-      const saved = localStorage.getItem('organization_letterhead_pc');
+      const saved = localStorage.getItem('organization_letterhead_agent');
       if (saved) return JSON.parse(saved);
     } catch {}
     return {
@@ -336,11 +323,11 @@ CRITERIA & INSTRUCTIONS:
   // Persist State
   useEffect(() => {
     try {
-      localStorage.setItem('draft_project_idea_pc', projectIdea);
-      localStorage.setItem('draft_donor_guidelines_pc', donorGuidelines);
-      localStorage.setItem('draft_form_scrape_url_pc', formScrapeUrl);
-      localStorage.setItem('draft_scraped_fields_pc', JSON.stringify(scrapedFields));
-      localStorage.setItem('organization_letterhead_pc', JSON.stringify(letterhead));
+      localStorage.setItem('draft_project_idea_agent', projectIdea);
+      localStorage.setItem('draft_donor_guidelines_agent', donorGuidelines);
+      localStorage.setItem('draft_form_scrape_url_agent', formScrapeUrl);
+      localStorage.setItem('draft_scraped_fields_agent', JSON.stringify(scrapedFields));
+      localStorage.setItem('organization_letterhead_agent', JSON.stringify(letterhead));
     } catch {}
   }, [projectIdea, donorGuidelines, formScrapeUrl, scrapedFields, letterhead]);
 
@@ -404,13 +391,13 @@ CRITERIA & INSTRUCTIONS:
   };
 
   // =========================================================================
-  // SCRAPE FORM QUESTIONS FROM ANY LINK (GOOGLE FORMS & ALL PORTALS)
+  // ROBUST MULTI-PROXY LINK SCRAPER (GOOGLE FORMS & ALL PORTALS)
   // =========================================================================
   const handleScrapeFormUrl = async () => {
     let cleanTargetUrl = cleanFormUrl(formScrapeUrl);
 
     if (!cleanTargetUrl || !cleanTargetUrl.startsWith('http')) {
-      onNotify('Please paste an application form link (Google Form, etc.)!', true);
+      onNotify('Please paste an application form link!', true);
       return;
     }
 
@@ -422,31 +409,52 @@ CRITERIA & INSTRUCTIONS:
       setTimeout(() => {
         setScrapedFields(getProposalCentralTemplate());
         setIsScrapingForm(false);
-        onNotify('ProposalCentral LOI detected! Loaded all official application fields.');
+        onNotify('ProposalCentral detected! Loaded all official application fields.');
       }, 300);
       return;
     }
 
-    onNotify(`Scraper fetching form questions from: ${cleanTargetUrl.slice(0, 48)}...`);
+    onNotify(`Fetching form questions from: ${cleanTargetUrl.slice(0, 48)}...`);
 
     let scrapedHtml = '';
 
-    // Multi-proxy endpoints that bypass CORS
+    // Multi-proxy strategy that bypasses Cloudflare and CORS
     const proxyEndpoints = [
-      `https://api.allorigins.win/raw?url=${encodeURIComponent(cleanTargetUrl)}`,
-      `https://corsproxy.io/?${encodeURIComponent(cleanTargetUrl)}`,
-      `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(cleanTargetUrl)}`,
+      // 1. AllOrigins JSON-wrapped proxy
+      async () => {
+        const res = await fetch(`https://api.allorigins.win/get?url=${encodeURIComponent(cleanTargetUrl)}`, {
+          signal: AbortSignal.timeout(8000),
+        });
+        if (res.ok) {
+          const json = await res.json();
+          return json.contents || '';
+        }
+        return '';
+      },
+      // 2. CodeTabs proxy
+      async () => {
+        const res = await fetch(`https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(cleanTargetUrl)}`, {
+          signal: AbortSignal.timeout(8000),
+        });
+        if (res.ok) return await res.text();
+        return '';
+      },
+      // 3. Raw AllOrigins
+      async () => {
+        const res = await fetch(`https://api.allorigins.win/raw?url=${encodeURIComponent(cleanTargetUrl)}`, {
+          signal: AbortSignal.timeout(7000),
+        });
+        if (res.ok) return await res.text();
+        return '';
+      },
     ];
 
-    for (const proxy of proxyEndpoints) {
+    for (const fetcher of proxyEndpoints) {
       try {
-        const res = await fetch(proxy, { signal: AbortSignal.timeout(8000) });
-        if (res.ok) {
-          const text = await res.text();
-          if (text && text.length > 300) {
-            scrapedHtml = text;
-            break;
-          }
+        const html = await fetcher();
+        if (html && html.length > 250) {
+          scrapedHtml = html;
+          break;
         }
       } catch {}
     }
@@ -455,7 +463,7 @@ CRITERIA & INSTRUCTIONS:
     const seen = new Set<string>();
 
     if (scrapedHtml) {
-      // 1. Google Forms Native Parser (all sections/pages)
+      // 1. Google Forms Native Parser (extracts all items across all sections)
       const startMarker = 'FB_PUBLIC_LOAD_DATA_';
       const startIdx = scrapedHtml.indexOf(startMarker);
       if (startIdx !== -1) {
@@ -479,7 +487,7 @@ CRITERIA & INSTRUCTIONS:
 
             rawQuestions.forEach((item: any, idx: number) => {
               const rawTitle = item?.[1];
-              // Skip empty rows or pure page breaks
+              // Skip empty entries or page breaks
               if (!rawTitle || typeof rawTitle !== 'string' || item?.[3] === 8) return;
 
               const normalized = normalizeQuestionLabel(rawTitle);
@@ -526,7 +534,9 @@ CRITERIA & INSTRUCTIONS:
                 !seen.has(key) &&
                 !key.includes('terms of service') &&
                 !key.includes('privacy policy') &&
-                !key.includes('never submit passwords')
+                !key.includes('never submit passwords') &&
+                !key.includes('switch account') &&
+                !key.includes('indicates required question')
               ) {
                 seen.add(key);
                 const limits = extractDonorLimits(text);
@@ -570,7 +580,7 @@ CRITERIA & INSTRUCTIONS:
     }
 
     if (scrapedFields.length === 0) {
-      onNotify('No questions to fill. Please scrape a link first!', true);
+      onNotify('No questions loaded. Paste an application link above first!', true);
       return;
     }
 
@@ -772,6 +782,23 @@ INSTRUCTIONS:
           : f
       )
     );
+  };
+
+  const handleAddNewQuestion = () => {
+    const newIdx = scrapedFields.length + 1;
+    const newField: ScrapedFormField = {
+      id: `manual_${Date.now()}`,
+      label: `${newIdx}. Custom Question / Requirement *`,
+      rawTitle: `Custom Question ${newIdx}`,
+      category: 'essay_technical',
+      required: true,
+      suggestedAnswer: '',
+      isFilled: false,
+      wordCount: 0,
+      charCount: 0,
+    };
+    setScrapedFields([...scrapedFields, newField]);
+    onNotify('Added new question field.');
   };
 
   const handleRemoveField = (id: string) => {
@@ -1047,6 +1074,15 @@ INSTRUCTIONS:
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleAddNewQuestion}
+              className="px-3 py-2 rounded-xl border border-outline-variant bg-surface-container-low text-xs font-bold text-on-surface dark:text-white hover:bg-surface-container transition cursor-pointer flex items-center gap-1"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add Question</span>
+            </button>
+
             {scrapedFields.length > 0 && (
               <button
                 type="button"
