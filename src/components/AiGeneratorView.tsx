@@ -9,13 +9,11 @@ import {
   CheckCircle2,
   ClipboardCopy,
   Copy,
-  ExternalLink,
   FileDown,
   Key,
   Lightbulb,
   Loader2,
-  MessageSquare,
-  RefreshCw,
+  Plus,
   Search,
   Send,
   Sparkles,
@@ -131,6 +129,23 @@ function calculateChars(text: string): number {
   return text.length;
 }
 
+// Safely extracts nested JSON from arbitrary AI responses
+function safeParseJsonArray(raw: string): any[] {
+  if (!raw) return [];
+  try {
+    const clean = raw.replace(/```json/gi, '').replace(/```/g, '').trim();
+    const firstBracket = clean.indexOf('[');
+    const lastBracket = clean.lastIndexOf(']');
+    if (firstBracket !== -1 && lastBracket !== -1 && lastBracket > firstBracket) {
+      const slice = clean.substring(firstBracket, lastBracket + 1);
+      return JSON.parse(slice);
+    }
+  } catch (e) {
+    console.warn('JSON array slice parse error:', e);
+  }
+  return [];
+}
+
 export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
   ngoProfile = { legalName: 'Afoni Children of Hope Foundation (ACOHOF)', documents: [] } as any,
   orgProfileText = '',
@@ -200,7 +215,7 @@ CRITERIA & INSTRUCTIONS:
     return '';
   });
 
-  // Scraped Fields State (Stored in localStorage or initial dynamic set)
+  // Scraped Fields State
   const [scrapedFields, setScrapedFields] = useState<ScrapedFormField[]>(() => {
     try {
       const saved = localStorage.getItem('draft_scraped_fields_agent');
@@ -240,8 +255,11 @@ CRITERIA & INSTRUCTIONS:
   const [isFillingFields, setIsFillingFields] = useState(false);
   const [agentReasoningText, setAgentReasoningText] = useState('');
   const [copiedFieldId, setCopiedFieldId] = useState<string | null>(null);
-  const [isPasteTextModalOpen, setIsPasteTextModalOpen] = useState(false);
-  const [pastedPageText, setPastedPageText] = useState('');
+
+  // In-line Quick Text Box (No intrusive popup modal)
+  const [showInlinePaste, setShowInlinePaste] = useState(false);
+  const [inlinePasteText, setInlinePasteText] = useState('');
+  const [isExtractingInline, setIsExtractingInline] = useState(false);
 
   // Persist State
   useEffect(() => {
@@ -270,7 +288,7 @@ CRITERIA & INSTRUCTIONS:
     const payload = {
       contents: [{ parts: [{ text: prompt }] }],
       generationConfig: {
-        temperature: 0.4,
+        temperature: 0.3,
         maxOutputTokens: maxTokens,
       },
     };
@@ -314,58 +332,54 @@ CRITERIA & INSTRUCTIONS:
   };
 
   // =========================================================================
-  // ADVANCED WEB/FORM SCRAPER POWERED BY JINA READER & GEMINI AI
+  // BULLETPROOF FORM SCRAPER (GOOGLE FORMS & ALL PUBLIC WEB PAGES)
   // =========================================================================
   const handleScrapeFormUrl = async () => {
     let cleanTargetUrl = normalizeGoogleFormUrl(formScrapeUrl);
 
     if (!cleanTargetUrl || !cleanTargetUrl.startsWith('http')) {
-      onNotify('Please enter a valid application form link (Google Form, ProposalCentral, or any grant portal)!', true);
+      onNotify('Please enter a valid application form link!', true);
       return;
     }
 
     setFormScrapeUrl(cleanTargetUrl);
     setIsScrapingForm(true);
-    onNotify(`Scraping entire form structure from: ${cleanTargetUrl.slice(0, 48)}...`);
+    onNotify(`Scraper fetching form: ${cleanTargetUrl.slice(0, 48)}...`);
 
     let pageContent = '';
 
-    // Step 1: Use Jina AI Reader to fetch the rendered content (bypasses CORS & renders JS)
+    // Step 1: Try Jina Reader
     try {
-      const jinaUrl = `https://r.jina.ai/${cleanTargetUrl}`;
-      const jinaRes = await fetch(jinaUrl, {
-        signal: AbortSignal.timeout(12000),
+      const jinaRes = await fetch(`https://r.jina.ai/${cleanTargetUrl}`, {
+        signal: AbortSignal.timeout(10000),
         headers: { Accept: 'text/plain' },
       });
       if (jinaRes.ok) {
         pageContent = await jinaRes.text();
       }
-    } catch (e) {
-      console.warn('Jina Reader bypass timed out, falling back to proxies...', e);
-    }
+    } catch {}
 
-    // Step 2: Fallback proxies if Jina was empty
+    // Step 2: Try Proxies
     if (!pageContent || pageContent.length < 300) {
-      const proxies = [
+      const endpoints = [
         `https://api.allorigins.win/get?url=${encodeURIComponent(cleanTargetUrl)}`,
         `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(cleanTargetUrl)}`,
       ];
-
-      for (const pUrl of proxies) {
+      for (const ep of endpoints) {
         try {
-          const res = await fetch(pUrl, { signal: AbortSignal.timeout(8000) });
+          const res = await fetch(ep, { signal: AbortSignal.timeout(8000) });
           if (res.ok) {
-            const raw = await res.text();
-            if (pUrl.includes('allorigins')) {
+            const text = await res.text();
+            if (ep.includes('allorigins')) {
               try {
-                const parsed = JSON.parse(raw);
+                const parsed = JSON.parse(text);
                 if (parsed.contents) {
                   pageContent = parsed.contents;
                   break;
                 }
               } catch {}
-            } else if (raw && raw.length > 300) {
-              pageContent = raw;
+            } else if (text && text.length > 300) {
+              pageContent = text;
               break;
             }
           }
@@ -373,87 +387,144 @@ CRITERIA & INSTRUCTIONS:
       }
     }
 
-    // If still blocked by session login (e.g. protected ProposalCentral login screen)
-    if (!pageContent || pageContent.length < 200) {
-      setIsScrapingForm(false);
-      setIsPasteTextModalOpen(true);
-      onNotify('Protected portal screen detected! Paste the screen text below to extract all questions.', true);
-      return;
+    const extracted: ScrapedFormField[] = [];
+    const seen = new Set<string>();
+
+    // Step 3: Google Forms Native Data Parser (Fixed without non-greedy regex truncation)
+    if (pageContent && pageContent.includes('FB_PUBLIC_LOAD_DATA_')) {
+      try {
+        const startMarker = 'FB_PUBLIC_LOAD_DATA_';
+        const startIdx = pageContent.indexOf(startMarker);
+        if (startIdx !== -1) {
+          const eqIdx = pageContent.indexOf('=', startIdx);
+          if (eqIdx !== -1) {
+            let chunk = pageContent.slice(eqIdx + 1).trim();
+            const endScript = chunk.indexOf(';</script>');
+            if (endScript !== -1) {
+              chunk = chunk.slice(0, endScript).trim();
+            } else {
+              const scriptClose = chunk.indexOf('</script>');
+              if (scriptClose !== -1) {
+                chunk = chunk.slice(0, scriptClose).trim();
+                if (chunk.endsWith(';')) chunk = chunk.slice(0, -1).trim();
+              }
+            }
+
+            const formData = JSON.parse(chunk);
+            const questions = formData?.[1]?.[1] || [];
+
+            questions.forEach((q: any, idx: number) => {
+              const rawTitle = q?.[1];
+              if (!rawTitle || typeof rawTitle !== 'string' || q?.[3] === 8) return;
+
+              const normalized = normalizeQuestionLabel(rawTitle);
+              const key = normalized.toLowerCase();
+              if (seen.has(key)) return;
+              seen.add(key);
+
+              const limits = extractDonorLimits(rawTitle);
+              const isReq = Boolean(q?.[4]?.[0]?.[2] === 1);
+
+              extracted.push({
+                id: `gf_${Date.now()}_${idx}`,
+                label: `${extracted.length + 1}. ${normalized}${isReq ? ' *' : ''}`,
+                rawTitle: normalized,
+                category: normalized.length < 35 ? 'short_id' : 'essay_technical',
+                required: isReq,
+                wordLimit: limits.wordLimit,
+                charLimit: limits.charLimit,
+                suggestedAnswer: '',
+                isFilled: false,
+                wordCount: 0,
+                charCount: 0,
+              });
+            });
+          }
+        }
+      } catch (e) {
+        console.warn('Native Google Form extraction fallback to Gemini:', e);
+      }
     }
 
-    onNotify('Analyzing form with Gemini Agent to extract ALL questions, character caps, and word limits...');
+    // Step 4: If not Google Form or JS extraction empty, run Gemini AI Parser
+    if (extracted.length === 0 && pageContent && pageContent.length > 250) {
+      try {
+        onNotify('Gemini Agent parsing all question elements from page...');
+        const stripped = pageContent
+          .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
+          .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, '')
+          .slice(0, 30000);
 
-    // Step 3: Use Gemini to extract ALL questions and limits without dropping any fields
-    const extractionPrompt = `You are a precision Form Parser Agent.
-Analyze this scraped webpage/form content and extract EVERY SINGLE application question, form field, essay prompt, or input label. Do not omit any questions.
+        const aiPrompt = `Extract ALL application form questions, prompts, input field titles, and instructions from this page text.
+Return a STRICT JSON array of objects with keys:
+- "title": Clean question title
+- "required": Boolean
+- "wordLimit": Number or null
+- "charLimit": Number or null
 
-FORM CONTENT:
-"""
-${pageContent.slice(0, 35000)}
-"""
+PAGE TEXT:
+${stripped}
 
-STRICT INSTRUCTIONS:
-1. Extract ALL questions, fields, and prompts asked by the funder/form.
-2. For each question, extract:
-   - "title": Clean question title without numeric prefixes (e.g. "Specific Aims").
-   - "required": Boolean (true if marked with * or required, else false).
-   - "wordLimit": Number if the question mentions a word limit (e.g. "Max 300 words" -> 300), else null.
-   - "charLimit": Number if the question mentions a character limit (e.g. "3000 characters" -> 3000), else null.
-   - "category": One of "short_id", "essay_technical", "financial", "governance", "risk_impact".
-3. Return ONLY a valid JSON array of objects. Do not write introductory words or markdown notes.`;
+Output ONLY the JSON array.`;
 
-    try {
-      const rawAiResponse = await callGeminiAgent(extractionPrompt, 2500);
-      const cleanJson = rawAiResponse.replace(/```json/gi, '').replace(/```/g, '').trim();
-      const parsedFields = JSON.parse(cleanJson);
+        const aiRes = await callGeminiAgent(aiPrompt, 2200);
+        const parsed = safeParseJsonArray(aiRes);
 
-      if (Array.isArray(parsedFields) && parsedFields.length > 0) {
-        const finalFields: ScrapedFormField[] = parsedFields.map((item: any, idx: number) => {
-          const normalized = normalizeQuestionLabel(item.title || `Question ${idx + 1}`);
-          const limits = extractDonorLimits(normalized);
-          const wordLim = item.wordLimit || limits.wordLimit;
-          const charLim = item.charLimit || limits.charLimit;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          parsed.forEach((item: any, idx: number) => {
+            if (item.title && typeof item.title === 'string') {
+              const normalized = normalizeQuestionLabel(item.title);
+              const key = normalized.toLowerCase();
+              if (seen.has(key)) return;
+              seen.add(key);
 
-          return {
-            id: `field_${Date.now()}_${idx}`,
-            label: `${idx + 1}. ${normalized}${item.required ? ' *' : ''}`,
-            rawTitle: normalized,
-            category: item.category || (normalized.length < 35 ? 'short_id' : 'essay_technical'),
-            required: Boolean(item.required),
-            wordLimit: wordLim,
-            charLimit: charLim,
-            suggestedAnswer: '',
-            isFilled: false,
-            wordCount: 0,
-            charCount: 0,
-          };
-        });
-
-        setScrapedFields(finalFields);
-        onNotify(`Successfully extracted ALL ${finalFields.length} questions from the form!`);
-      } else {
-        throw new Error('AI could not parse structured questions from this page.');
+              const limits = extractDonorLimits(normalized);
+              extracted.push({
+                id: `ai_${Date.now()}_${idx}`,
+                label: `${extracted.length + 1}. ${normalized}${item.required ? ' *' : ''}`,
+                rawTitle: normalized,
+                category: normalized.length < 35 ? 'short_id' : 'essay_technical',
+                required: Boolean(item.required),
+                wordLimit: item.wordLimit || limits.wordLimit,
+                charLimit: item.charLimit || limits.charLimit,
+                suggestedAnswer: '',
+                isFilled: false,
+                wordCount: 0,
+                charCount: 0,
+              });
+            }
+          });
+        }
+      } catch (e) {
+        console.warn('AI Parsing error:', e);
       }
-    } catch (err: any) {
-      console.warn('AI Extraction error, falling back to manual paste:', err);
-      setIsPasteTextModalOpen(true);
-      onNotify('Could not extract questions automatically. Use the Paste screen below.', true);
-    } finally {
-      setIsScrapingForm(false);
+    }
+
+    setIsScrapingForm(false);
+
+    if (extracted.length > 0) {
+      setScrapedFields(extracted);
+      setShowInlinePaste(false);
+      onNotify(`Extracted all ${extracted.length} questions from the form!`);
+    } else {
+      setShowInlinePaste(true);
+      onNotify('This portal requires a logged-in session. Paste the text below to extract all questions!', true);
     }
   };
 
   // =========================================================================
-  // PASTE TEXT EXTRACTOR POWERED BY GEMINI (EXTRACTS UNLIMITED QUESTIONS)
+  // PARSE INLINE PASTED TEXT USING GEMINI (ZERO LIMITS ON QUESTION COUNT)
   // =========================================================================
-  const handleExtractFromPastedText = async () => {
-    if (!pastedPageText.trim()) return;
+  const handleParseInlineText = async () => {
+    if (!inlinePasteText.trim()) return;
 
-    onNotify('Gemini Agent parsing pasted portal text into structured questions...');
+    setIsExtractingInline(true);
+    onNotify('Gemini Agent analyzing pasted text to extract all questions...');
 
-    const prompt = `Extract EVERY application question, input label, or essay prompt from this pasted text:
+    try {
+      const prompt = `Extract EVERY single application question, input title, or essay prompt from this text:
 """
-${pastedPageText.slice(0, 25000)}
+${inlinePasteText.slice(0, 30000)}
 """
 
 Return a STRICT JSON array of objects with keys:
@@ -462,45 +533,55 @@ Return a STRICT JSON array of objects with keys:
 - "wordLimit": Number or null
 - "charLimit": Number or null
 
-Output ONLY valid JSON.`;
+Output ONLY valid JSON array.`;
 
-    try {
-      const res = await callGeminiAgent(prompt, 2000);
-      const cleanJson = res.replace(/```json/gi, '').replace(/```/g, '').trim();
-      const parsed = JSON.parse(cleanJson);
+      const res = await callGeminiAgent(prompt, 2200);
+      const parsed = safeParseJsonArray(res);
 
       if (Array.isArray(parsed) && parsed.length > 0) {
-        const extracted: ScrapedFormField[] = parsed.map((item: any, idx: number) => {
-          const normalized = normalizeQuestionLabel(item.title || `Question ${idx + 1}`);
-          const limits = extractDonorLimits(normalized);
+        const seen = new Set<string>();
+        const fields: ScrapedFormField[] = [];
 
-          return {
-            id: `pasted_${Date.now()}_${idx}`,
-            label: `${idx + 1}. ${normalized}${item.required ? ' *' : ''}`,
-            rawTitle: normalized,
-            category: normalized.length < 35 ? 'short_id' : 'essay_technical',
-            required: Boolean(item.required),
-            wordLimit: item.wordLimit || limits.wordLimit,
-            charLimit: item.charLimit || limits.charLimit,
-            suggestedAnswer: '',
-            isFilled: false,
-            wordCount: 0,
-            charCount: 0,
-          };
+        parsed.forEach((item: any, idx: number) => {
+          if (item.title && typeof item.title === 'string') {
+            const normalized = normalizeQuestionLabel(item.title);
+            const key = normalized.toLowerCase();
+            if (seen.has(key)) return;
+            seen.add(key);
+
+            const limits = extractDonorLimits(normalized);
+            fields.push({
+              id: `paste_${Date.now()}_${idx}`,
+              label: `${fields.length + 1}. ${normalized}${item.required ? ' *' : ''}`,
+              rawTitle: normalized,
+              category: normalized.length < 35 ? 'short_id' : 'essay_technical',
+              required: Boolean(item.required),
+              wordLimit: item.wordLimit || limits.wordLimit,
+              charLimit: item.charLimit || limits.charLimit,
+              suggestedAnswer: '',
+              isFilled: false,
+              wordCount: 0,
+              charCount: 0,
+            });
+          }
         });
 
-        setScrapedFields(extracted);
-        setIsPasteTextModalOpen(false);
-        setPastedPageText('');
-        onNotify(`Extracted ${extracted.length} questions directly from your pasted screen!`);
-        return;
+        if (fields.length > 0) {
+          setScrapedFields(fields);
+          setShowInlinePaste(false);
+          setInlinePasteText('');
+          onNotify(`Extracted all ${fields.length} questions from your text!`);
+          return;
+        }
       }
     } catch (e) {
-      console.warn('Fallback to line-by-line extraction:', e);
+      console.warn('AI Parsing failed, running line-by-line fallback:', e);
+    } finally {
+      setIsExtractingInline(false);
     }
 
-    // Line-by-line fallback if JSON fails
-    const lines = pastedPageText
+    // Line-by-line fallback
+    const lines = inlinePasteText
       .split('\n')
       .map((l) => l.trim())
       .filter((l) => l.length > 4 && l.length < 220);
@@ -542,9 +623,11 @@ Output ONLY valid JSON.`;
 
     if (fallbackFields.length > 0) {
       setScrapedFields(fallbackFields);
-      setIsPasteTextModalOpen(false);
-      setPastedPageText('');
-      onNotify(`Extracted ${fallbackFields.length} questions!`);
+      setShowInlinePaste(false);
+      setInlinePasteText('');
+      onNotify(`Extracted ${fallbackFields.length} questions from text!`);
+    } else {
+      onNotify('Could not detect questions in pasted text. Make sure you pasted the questions.', true);
     }
   };
 
@@ -553,7 +636,7 @@ Output ONLY valid JSON.`;
   // =========================================================================
   const handleAutoFillAllFields = async () => {
     if (!projectIdea.trim()) {
-      onNotify('Please write your Core Project Idea above first!', true);
+      onNotify('Please write your Core Project Idea in Section 1 first!', true);
       return;
     }
 
@@ -604,7 +687,7 @@ RULES:
 4. Provide ONLY the final answer text.`;
 
         try {
-          let answer = await callGeminiAgent(prompt, 800);
+          let answer = await callGeminiAgent(prompt, 850);
 
           if (charConstraint && answer.length > charConstraint) {
             answer = answer.substring(0, charConstraint - 3).replace(/\s+[^\s]*$/, '') + '...';
@@ -622,7 +705,7 @@ RULES:
           };
 
           setScrapedFields([...updatedFields]);
-          await new Promise((r) => setTimeout(r, 250));
+          await new Promise((r) => setTimeout(r, 200));
         } catch (err) {
           console.warn(`Error generating answer for field ${field.id}:`, err);
         }
@@ -760,6 +843,27 @@ INSTRUCTIONS:
           : f
       )
     );
+  };
+
+  const handleAddNewQuestion = () => {
+    const newIdx = scrapedFields.length + 1;
+    const newField: ScrapedFormField = {
+      id: `manual_${Date.now()}`,
+      label: `${newIdx}. Custom Question / Requirement *`,
+      rawTitle: `Custom Question ${newIdx}`,
+      category: 'essay_technical',
+      required: true,
+      suggestedAnswer: '',
+      isFilled: false,
+      wordCount: 0,
+      charCount: 0,
+    };
+    setScrapedFields([...scrapedFields, newField]);
+    onNotify('Added new question field.');
+  };
+
+  const handleRemoveField = (id: string) => {
+    setScrapedFields(scrapedFields.filter((f) => f.id !== id));
   };
 
   // =========================================================================
@@ -1030,14 +1134,27 @@ INSTRUCTIONS:
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setIsPasteTextModalOpen(true)}
-              className="px-3 py-2 rounded-xl border border-indigo-300 dark:border-indigo-700 bg-indigo-50 dark:bg-indigo-950/60 text-xs font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 transition cursor-pointer flex items-center gap-1"
+              onClick={() => setShowInlinePaste(!showInlinePaste)}
+              className={`px-3 py-2 rounded-xl border text-xs font-bold transition cursor-pointer flex items-center gap-1 ${
+                showInlinePaste
+                  ? 'bg-indigo-600 text-white border-indigo-600'
+                  : 'border-indigo-300 dark:border-indigo-700 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100'
+              }`}
             >
               <ClipboardCopy className="w-3.5 h-3.5" />
-              <span>Paste Portal Text</span>
+              <span>{showInlinePaste ? 'Hide Paste Box' : 'Paste Form Text'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleAddNewQuestion}
+              className="px-3 py-2 rounded-xl border border-outline-variant bg-surface-container-low text-xs font-bold text-on-surface dark:text-white hover:bg-surface-container transition cursor-pointer flex items-center gap-1"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add Question</span>
             </button>
 
             {scrapedFields.length > 0 && (
@@ -1045,7 +1162,7 @@ INSTRUCTIONS:
                 type="button"
                 onClick={() => {
                   setScrapedFields([]);
-                  onNotify('Cleared current questions.');
+                  onNotify('Cleared all questions.');
                 }}
                 className="px-2.5 py-2 rounded-xl border border-outline-variant text-xs text-on-surface-variant hover:text-red-500 transition cursor-pointer"
                 title="Clear all questions"
@@ -1074,6 +1191,43 @@ INSTRUCTIONS:
             </button>
           </div>
         </div>
+
+        {/* INLINE QUICK PASTE BOX (NEVER BLOCKS SCREEN) */}
+        {showInlinePaste && (
+          <div className="bg-indigo-50/60 dark:bg-slate-950 border border-indigo-200 dark:border-indigo-800 rounded-xl p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-indigo-900 dark:text-indigo-200 flex items-center gap-1.5">
+                <ClipboardCopy className="w-4 h-4 text-indigo-600" />
+                <span>Paste Question Text from Protected Portal Screen (ProposalCentral, etc.)</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowInlinePaste(false)}
+                className="text-on-surface-variant hover:text-on-surface"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <textarea
+              rows={5}
+              value={inlinePasteText}
+              onChange={(e) => setInlinePasteText(e.target.value)}
+              placeholder="Select questions on your portal screen (Ctrl + A then Ctrl + C), paste here, and click Extract..."
+              className="w-full p-3 rounded-lg border border-outline-variant bg-surface-container-lowest text-xs text-on-surface dark:text-white font-mono focus:outline-none focus:border-indigo-600"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={isExtractingInline || !inlinePasteText.trim()}
+                onClick={handleParseInlineText}
+                className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                {isExtractingInline ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                <span>Extract All Questions &amp; Limits</span>
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* URL Input Bar */}
         <div className="flex flex-col sm:flex-row gap-2">
@@ -1115,7 +1269,7 @@ INSTRUCTIONS:
               No Application Questions Loaded Yet
             </h4>
             <p className="text-xs text-on-surface-variant max-w-md mx-auto">
-              Paste your application link above and click <strong>Scrape Form Fields</strong>, or click <strong>Paste Portal Text</strong> to extract questions from a logged-in screen.
+              Paste your application link above and click <strong>Scrape Form Fields</strong>, or click <strong>Paste Form Text</strong> above to add your questions directly.
             </p>
           </div>
         )}
@@ -1205,6 +1359,16 @@ INSTRUCTIONS:
                           <span>Copy</span>
                         </>
                       )}
+                    </button>
+
+                    {/* Delete Question */}
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveField(field.id)}
+                      className="p-1 rounded-lg text-on-surface-variant hover:text-red-500 transition cursor-pointer"
+                      title="Remove this question"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 </div>
@@ -1351,59 +1515,6 @@ INSTRUCTIONS:
           </div>
         )}
       </div>
-
-      {/* MODAL: PASTE PAGE TEXT / HTML */}
-      {isPasteTextModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-surface-container-lowest dark:bg-slate-900 rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-outline-variant space-y-4">
-            <div className="flex items-center justify-between border-b border-outline-variant pb-3">
-              <div className="flex items-center space-x-2 text-primary">
-                <ClipboardCopy className="w-5 h-5 text-indigo-600" />
-                <h3 className="font-bold text-base text-on-surface dark:text-white">
-                  Ingest Portal Questions from Logged-In Screen
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsPasteTextModalOpen(false)}
-                className="p-1 rounded-lg text-on-surface-variant hover:text-on-surface cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="space-y-2">
-              <p className="text-xs text-on-surface-variant leading-relaxed">
-                If the portal blocks external scrapers behind login, press <strong>Ctrl + A</strong> then <strong>Ctrl + C</strong> inside your portal screen and paste the text below. Word limits will be extracted automatically:
-              </p>
-              <textarea
-                rows={8}
-                value={pastedPageText}
-                onChange={(e) => setPastedPageText(e.target.value)}
-                placeholder="Paste copied text from your portal screen here..."
-                className="w-full p-3 rounded-xl border border-outline-variant bg-surface-container-low text-xs text-on-surface dark:text-white font-mono focus:border-primary focus:outline-none"
-              />
-            </div>
-
-            <div className="flex items-center justify-end space-x-2 pt-2 border-t border-outline-variant">
-              <button
-                type="button"
-                onClick={() => setIsPasteTextModalOpen(false)}
-                className="px-4 py-2 rounded-lg border border-outline-variant text-xs font-bold hover:bg-surface-container cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleExtractFromPastedText}
-                className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 cursor-pointer shadow-xs"
-              >
-                Extract All Questions with Limits
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };
