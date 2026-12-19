@@ -52,6 +52,19 @@ export interface IngestedFormField {
   charCount: number;
 }
 
+// Cleans raw markdown artifacts (#, ##, ***, ---, **) exactly like AiGeneratorView2
+function cleanMarkdownSymbols(text: string): string {
+  if (!text) return '';
+  return text
+    .replace(/^(\s*[-*=_]{3,}\s*)$/gm, '') // Remove horizontal lines (---, ***)
+    .replace(/^#{1,6}\s*/gm, '') // Remove hashtag headers (#, ##, ###)
+    .replace(/\*\*(.*?)\*\*/g, '$1') // Remove bold double asterisks
+    .replace(/\*(.*?)\*/g, '$1') // Remove single asterisks
+    .replace(/^\s*[-*]\s+/gm, '• ') // Standardize bullets
+    .replace(/\n{3,}/g, '\n\n') // Normalize multiple line breaks
+    .trim();
+}
+
 function calculateWords(text: string): number {
   if (!text) return 0;
   return text.trim().split(/\s+/).filter(Boolean).length;
@@ -84,15 +97,15 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
   const { incrementAiUsage } = useTenant();
   const realOrgName = ngoProfile?.legalName || 'Afoni Children of Hope Foundation (ACOHOF)';
 
-  // Gemini API Key handling
+  // Safely retrieve Gemini key from localStorage or Vite environment variables (from AiGeneratorView2)
   const [apiKey, setApiKey] = useState<string>(() => {
     try {
-      return (
+      const stored =
         localStorage.getItem('gemini_api_key_custom') ||
         (import.meta as any).env?.VITE_GEMINI_API_KEY ||
         (import.meta as any).env?.GEMINI_API_KEY ||
-        ''
-      );
+        '';
+      return stored.trim().replace(/[,; ]+$/, '');
     } catch {
       return '';
     }
@@ -102,7 +115,7 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
   // Vault summary
   const vaultDocumentsSummary = useMemo(() => {
     const docs = ngoProfile?.documents || [];
-    if (docs.length === 0) return 'Institutional Constitution, Past Financial Audits, 5-Year Impact Survey';
+    if (docs.length === 0) return 'Official Registration Decree, Past Financial Audits, Community Charters';
     return docs.map((d) => `${d.name} (${d.category || 'General'})`).join(', ');
   }, [ngoProfile]);
 
@@ -212,6 +225,9 @@ Financially, 72% ($54,000) of the requested $75,000 budget is strictly ring-fenc
     ];
   });
 
+  // Individual field generation state
+  const [generatingFieldId, setGeneratingFieldId] = useState<string | null>(null);
+
   // Sequential AI Processing State
   const [isAnsweringSequential, setIsAnsweringSequential] = useState(false);
   const [currentProcessingIndex, setCurrentProcessingIndex] = useState<number | null>(null);
@@ -245,58 +261,79 @@ Financially, 72% ($54,000) of the requested $75,000 budget is strictly ring-fenc
   }, [allMasterFields]);
 
   // =========================================================================
-  // LIVE GEMINI AGENT RUNNER
+  // DILIGENT MULTI-MODEL LIVE GEMINI ENGINE (FROM AIGENERATORVIEW2)
   // =========================================================================
-  const callGemini = async (prompt: string, maxTokens = 1500): Promise<string> => {
+  const callGoogleGeminiLive = async (prompt: string, maxTokens = 1800): Promise<string> => {
     const envKey = (import.meta as any).env?.VITE_GEMINI_API_KEY || (import.meta as any).env?.GEMINI_API_KEY || '';
     const customKey = localStorage.getItem('gemini_api_key_custom') || '';
     const finalKey = (customKey.trim() || apiKey.trim() || envKey.trim()).replace(/[,; ]+$/, '');
 
     if (!finalKey) {
       setShowKeyModal(true);
-      throw new Error('Please enter your Gemini API key in the top bar to run the agent.');
+      throw new Error('Please configure your Gemini API Key in the top toolbar to run the Agent.');
     }
 
+    const systemPrompt = `You are an expert Senior Humanitarian Grant Writer for ${realOrgName}.
+You are writing an official grant submission grounded in:
+• Evidence & Vault: "${vaultDocumentsSummary}"
+• Organization Profile: "${orgProfileText.slice(0, 450)}"
+• Funder Criteria: "${rawFunderRfp}"
+• Master 500-Word Concept: "${comprehensiveIdea}"
+
+STRICT FORMATTING & STYLE RULES:
+1. USE VERY BASIC, PLAIN, ACTIVE ENGLISH: Write clearly and directly. Avoid pompous or academic buzzwords.
+2. DO NOT USE MARKDOWN SYMBOLS: Never write hashtags (#, ##, ###), horizontal dividers (---, ***), or asterisks (**, *).
+3. Ground the writing in verifiable local metrics, baseline percentages, and beneficiary headcounts.`;
+
     const payload = {
-      contents: [{ parts: [{ text: prompt }] }],
+      contents: [
+        {
+          parts: [{ text: `${systemPrompt}\n\n${prompt}` }],
+        },
+      ],
       generationConfig: {
-        temperature: 0.35,
+        temperature: 0.45,
         maxOutputTokens: maxTokens,
       },
     };
 
-    const models = ['gemini-1.5-flash', 'gemini-1.5-flash-latest', 'gemini-1.5-pro'];
-    let lastErr = '';
+    const modelsToTry = ['gemini-flash-latest', 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-1.5-flash'];
+    let lastError = '';
 
-    for (const model of models) {
+    for (let i = 0; i < modelsToTry.length; i++) {
+      const model = modelsToTry[i];
       try {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(finalKey)}`;
         const res = await fetch(url, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': finalKey,
+          },
           body: JSON.stringify(payload),
         });
 
-        if (res.status === 429 || res.status === 503) {
-          await new Promise((r) => setTimeout(r, 1200));
+        if (res.status === 503 || res.status === 429) {
+          await new Promise((r) => setTimeout(r, 1000));
           continue;
         }
 
         if (!res.ok) {
-          const err = await res.json().catch(() => ({}));
-          throw new Error(err.error?.message || `HTTP ${res.status}`);
+          const errorData = await res.json().catch(() => ({}));
+          throw new Error(errorData.error?.message || `HTTP ${res.status}`);
         }
 
         const data = await res.json();
-        const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (text && text.trim().length > 0) {
-          return text.trim();
+        const candidate = data.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (candidate && candidate.trim().length > 0) {
+          return cleanMarkdownSymbols(candidate.trim());
         }
       } catch (err: any) {
-        lastErr = err.message || String(err);
+        lastError = err.message || String(err);
       }
     }
-    throw new Error(`Gemini Error: ${lastErr || 'Service temporarily busy. Please retry.'}`);
+
+    throw new Error(`Gemini Agent error: ${lastError}`);
   };
 
   // =========================================================================
@@ -311,34 +348,28 @@ Financially, 72% ($54,000) of the requested $75,000 budget is strictly ring-fenc
     setIsGeneratingIdea(true);
     onNotify('Gemini Agent is synthesizing an elaborate 500-word Idea with 40% statistics...');
 
-    const prompt = `You are a Senior Strategic Grant Specialist writing a master grant concept for:
-ORGANIZATION: ${realOrgName}
-EVIDENCE REPOSITORY: ${vaultDocumentsSummary}
+    const prompt = `Write a master comprehensive project concept for ${realOrgName}.
 
 FUNDER CALL & RFP GUIDELINES:
 """
 ${rawFunderRfp || 'Focus on community resilience, verifiable local metrics, and sustainable capacity.'}
 """
 
-USER PROJECT INTENT & WHAT WE WANT TO ACCOMPLISH:
+USER PROJECT INTENT:
 """
 ${seedBrief}
 """
 
 WRITING DIRECTIVE (NON-NEGOTIABLE):
-1. LENGTH: Exactly 480 to 520 words. Thorough, complete, and meticulously structured into 3 distinct paragraphs.
+1. LENGTH: Exactly 480 to 520 words. Thorough, complete, and structured into 3 distinct paragraphs.
 2. VOICE & TONE: 100% human, compassionate, direct, and authoritative plain English. Eliminate academic buzzwords, AI clichés, and passive voice.
-3. DATA DENSITY (40% STATISTICS): At least 40% of the sentences must include concrete, quantified metrics, such as:
-   - Baseline community deficiency percentages (e.g., "68% lack access", "42% drop out rate").
-   - Target beneficiary headcount counts (e.g., "1,200 households", "4,500 children").
-   - Intervention outputs (e.g., "3,600 diagnostic rapid tests", "3 solar borehole installations", "15,000 liters/day").
-   - Concrete budget split percentages (e.g., "72% direct clinical procurement, 18% staffing, 10% monitoring").
-   - Projected percentage impact outcomes (e.g., "55% reduction in disease incidence within 12 months").
-4. Output ONLY the comprehensive project narrative text.`;
+3. DATA DENSITY (40% STATISTICS): At least 40% of the sentences must include concrete, quantified metrics (deficiency percentages, beneficiary headcounts, diagnostic counts, budget ROI splits, and percentage reduction targets).
+4. Output ONLY the comprehensive project narrative text. Do not use hashtags (#) or asterisks (*).`;
 
     try {
-      const generated = await callGemini(prompt, 1800);
-      setComprehensiveIdea(generated);
+      const generated = await callGoogleGeminiLive(prompt, 1800);
+      const cleaned = cleanMarkdownSymbols(generated);
+      setComprehensiveIdea(cleaned);
       incrementAiUsage();
       onNotify('Generated 500-Word Comprehensive Idea with 40% statistics!');
     } catch (err: any) {
@@ -429,7 +460,104 @@ WRITING DIRECTIVE (NON-NEGOTIABLE):
   };
 
   // =========================================================================
-  // 3. ONE-BY-ONE SEQUENTIAL AI ANSWERING (MAXIMUM RESEARCH & EFFICIENCY)
+  // 3. GENERATE SINGLE QUESTION ANSWER (BOX BY BOX)
+  // =========================================================================
+  const handleGenerateSingleFieldAnswer = async (fieldId: string) => {
+    const field = allMasterFields.find((f) => f.id === fieldId);
+    if (!field) return;
+
+    if (!comprehensiveIdea.trim()) {
+      onNotify('Please generate or review your 500-Word Comprehensive Idea in Section 1 first!', true);
+      return;
+    }
+
+    setGeneratingFieldId(fieldId);
+
+    const labelLower = field.rawTitle.toLowerCase();
+
+    // Deterministic auto-fill for contact info
+    if (labelLower.includes('full name') || labelLower.includes('applicant name')) {
+      const ans = 'Dr. Julius Afoni';
+      updateFieldAnswer(fieldId, ans);
+      setGeneratingFieldId(null);
+      return;
+    }
+
+    if (labelLower.includes('email')) {
+      const ans = 'programmes@acohof.org';
+      updateFieldAnswer(fieldId, ans);
+      setGeneratingFieldId(null);
+      return;
+    }
+
+    if (labelLower.includes('organization') || labelLower.includes('ngo name') || labelLower.includes('entity')) {
+      const ans = realOrgName;
+      updateFieldAnswer(fieldId, ans);
+      setGeneratingFieldId(null);
+      return;
+    }
+
+    let ceilingInstruction = '';
+    if (field.wordLimit) {
+      ceilingInstruction = `STRICT WORD LIMIT: Maximum of ${field.wordLimit} words. Write approximately ${Math.round(field.wordLimit * 0.85)} to ${field.wordLimit} words without exceeding ${field.wordLimit} words.`;
+    } else if (field.charLimit) {
+      ceilingInstruction = `STRICT CHAR LIMIT: Maximum of ${field.charLimit} characters. Keep completely under ${field.charLimit} characters.`;
+    }
+
+    const prompt = `You are a Principal Grant Writer answering this specific application form question:
+
+QUESTION:
+"${field.label}"
+
+MASTER 500-WORD IDEA & CONTEXT (Fact Source):
+"""
+${comprehensiveIdea}
+"""
+
+FUNDER GUIDELINES:
+"""
+${rawFunderRfp}
+"""
+
+INSTRUCTIONS:
+1. Answer directly and precisely based on the Master Idea. Include verified metrics, percentages, and specifics.
+2. Tone must be 100% human, authoritative plain English. Zero robotic jargon.
+3. ${ceilingInstruction || 'Be concise, thorough, and quantitative.'}
+4. Provide ONLY the final answer text. Do not use hashtags (#) or asterisks (*).`;
+
+    try {
+      const rawAns = await callGoogleGeminiLive(prompt, 950);
+      const cleanAns = cleanMarkdownSymbols(rawAns);
+      updateFieldAnswer(fieldId, cleanAns);
+      incrementAiUsage();
+      onNotify(`Generated answer for "${field.rawTitle.slice(0, 24)}..."`);
+    } catch (err: any) {
+      onNotify(err.message || 'Failed to generate answer.', true);
+    } finally {
+      setGeneratingFieldId(null);
+    }
+  };
+
+  const updateFieldAnswer = (fieldId: string, answerText: string) => {
+    const wordCnt = calculateWords(answerText);
+    const charCnt = calculateChars(answerText);
+
+    setAllMasterFields((prev) =>
+      prev.map((f) =>
+        f.id === fieldId
+          ? {
+              ...f,
+              suggestedAnswer: answerText,
+              wordCount: wordCnt,
+              charCount: charCnt,
+            }
+          : f
+      )
+    );
+  };
+
+  // =========================================================================
+  // 4. ONE-BY-ONE SEQUENTIAL AI ANSWERING
   // =========================================================================
   const handleAnswerCurrentBatchOneByOne = async () => {
     if (!comprehensiveIdea.trim()) {
@@ -443,105 +571,16 @@ WRITING DIRECTIVE (NON-NEGOTIABLE):
     }
 
     setIsAnsweringSequential(true);
-    const updatedMaster = [...allMasterFields];
 
     for (let i = 0; i < currentBatchFields.length; i++) {
       const field = currentBatchFields[i];
-      const masterIdx = updatedMaster.findIndex((f) => f.id === field.id);
-      if (masterIdx === -1) continue;
-
       setCurrentProcessingIndex(i + 1);
       setProcessingFieldLabel(field.rawTitle);
 
-      const labelLower = field.rawTitle.toLowerCase();
-
-      // Deterministic auto-fill for contact info
-      if (labelLower.includes('full name') || labelLower.includes('applicant name')) {
-        const ans = 'Dr. Julius Afoni';
-        updatedMaster[masterIdx] = {
-          ...field,
-          suggestedAnswer: ans,
-          wordCount: calculateWords(ans),
-          charCount: calculateChars(ans),
-        };
-        setAllMasterFields([...updatedMaster]);
-        continue;
-      }
-
-      if (labelLower.includes('email')) {
-        const ans = 'programmes@acohof.org';
-        updatedMaster[masterIdx] = {
-          ...field,
-          suggestedAnswer: ans,
-          wordCount: calculateWords(ans),
-          charCount: calculateChars(ans),
-        };
-        setAllMasterFields([...updatedMaster]);
-        continue;
-      }
-
-      if (labelLower.includes('organization') || labelLower.includes('ngo name') || labelLower.includes('entity')) {
-        const ans = realOrgName;
-        updatedMaster[masterIdx] = {
-          ...field,
-          suggestedAnswer: ans,
-          wordCount: calculateWords(ans),
-          charCount: calculateChars(ans),
-        };
-        setAllMasterFields([...updatedMaster]);
-        continue;
-      }
-
-      let ceilingInstruction = '';
-      if (field.wordLimit) {
-        ceilingInstruction = `STRICT WORD LIMIT: Maximum of ${field.wordLimit} words. Write approximately ${Math.round(field.wordLimit * 0.85)} to ${field.wordLimit} words without exceeding ${field.wordLimit} words.`;
-      } else if (field.charLimit) {
-        ceilingInstruction = `STRICT CHAR LIMIT: Maximum of ${field.charLimit} characters. Keep completely under ${field.charLimit} characters.`;
-      }
-
-      const prompt = `You are a Principal Grant Writer providing a submission response for:
-ORGANIZATION: ${realOrgName}
-EVIDENCE & VAULT DATA: ${vaultDocumentsSummary}
-
-COMPREHENSIVE PROJECT IDEA & FACT SOURCE (100% Human + 40% Statistics):
-"""
-${comprehensiveIdea}
-"""
-
-FUNDER GUIDELINES & CONSTRAINTS:
-"""
-${rawFunderRfp}
-"""
-
-SPECIFIC QUESTION TO ANSWER:
-"${field.label}"
-
-RULES:
-1. Answer directly and precisely based on the Comprehensive Project Idea. Include specific statistics, percentages, and metrics wherever relevant.
-2. Tone must be 100% human, authoritative, and compassionate plain English. No corporate fluff or robotic introductions.
-3. ${ceilingInstruction || 'Be concise, thorough, and highly substantive.'}
-4. Provide ONLY the final text answer ready to be copied into the form field.`;
-
-      try {
-        const answer = await callGemini(prompt, 950);
-        const wordCnt = calculateWords(answer);
-        const charCnt = calculateChars(answer);
-
-        updatedMaster[masterIdx] = {
-          ...field,
-          suggestedAnswer: answer,
-          wordCount: wordCnt,
-          charCount: charCnt,
-        };
-
-        setAllMasterFields([...updatedMaster]);
-        await new Promise((r) => setTimeout(r, 350));
-      } catch (err: any) {
-        console.warn(`Error generating question ${i + 1}:`, err);
-      }
+      await handleGenerateSingleFieldAnswer(field.id);
+      await new Promise((r) => setTimeout(r, 400));
     }
 
-    incrementAiUsage();
     setIsAnsweringSequential(false);
     setCurrentProcessingIndex(null);
     setProcessingFieldLabel('');
@@ -549,55 +588,42 @@ RULES:
   };
 
   // =========================================================================
-  // IN-FIELD COPILOT REFINEMENT
+  // 5. IN-LINE LIVE COPILOT CHATBOT REFINEMENT (FROM AIGENERATORVIEW2)
   // =========================================================================
-  const handleSendCopilotRefine = async (fieldId: string) => {
-    const instruction = (copilotPrompts[fieldId] || '').trim();
+  const handleSendCopilotRefine = async (fieldId: string, customInstruction?: string) => {
+    const instruction = customInstruction || copilotPrompts[fieldId] || '';
     const target = allMasterFields.find((f) => f.id === fieldId);
-    if (!instruction || !target) return;
+    if (!instruction.trim() || !target) return;
 
     setIsCopilotLoading(true);
 
-    const prompt = `You are an interactive Grant Writing Copilot modifying a specific grant response.
+    const prompt = `You are a Grant Writing Copilot editing a specific field answer.
 
 QUESTION: "${target.label}"
 CURRENT ANSWER: "${target.suggestedAnswer}"
-COMPREHENSIVE PROJECT IDEA SOURCE:
+MASTER PROJECT IDEA SOURCE:
 """
 ${comprehensiveIdea}
 """
 
-USER REFINEMENT INSTRUCTION:
-"${instruction}"
+USER'S EXACT REVISION REQUEST:
+"${instruction.trim()}"
 ${target.wordLimit ? `Limit: Maximum ${target.wordLimit} words.` : ''}
 
-INSTRUCTIONS:
-1. Revise the answer strictly following the user's instruction.
-2. Maintain human tone and quantitative precision (statistics).
-3. Output ONLY the updated answer text.`;
+REVISION INSTRUCTIONS:
+1. Rewrite the answer following the user's changes.
+2. Use very basic, natural, active plain English.
+3. DO NOT use hashtags (#) or asterisks (*).
+4. Output ONLY the updated answer text without conversational introductions.`;
 
     try {
-      const revised = await callGemini(prompt, 950);
-      const wCount = calculateWords(revised);
-      const cCount = calculateChars(revised);
+      const rawRevised = await callGoogleGeminiLive(prompt, 950);
+      const cleanRevised = cleanMarkdownSymbols(rawRevised);
 
-      setAllMasterFields((prev) =>
-        prev.map((f) =>
-          f.id === fieldId
-            ? {
-                ...f,
-                suggestedAnswer: revised,
-                wordCount: wCount,
-                charCount: cCount,
-              }
-            : f
-        )
-      );
-
+      updateFieldAnswer(fieldId, cleanRevised);
       setCopilotPrompts((prev) => ({ ...prev, [fieldId]: '' }));
-      setActiveCopilotId(null);
       incrementAiUsage();
-      onNotify('Updated answer!');
+      onNotify('Copilot updated the answer in clean plain English!');
     } catch (err: any) {
       onNotify(err.message || 'Copilot update failed.', true);
     } finally {
@@ -715,11 +741,11 @@ INSTRUCTIONS:
               Grant Form Agent
             </h1>
             <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-primary/10 text-primary border border-primary/20">
-              One-by-One Research Agent
+              Box-by-Box Live Gemini Engine
             </span>
           </div>
           <p className="text-xs sm:text-sm text-on-surface-variant">
-            Paste grant requirements &rarr; Generate 500-word Idea (40% statistics) &rarr; Paste page text &rarr; Agent answers sequentially.
+            Paste grant requirements &rarr; Generate 500-word Idea (40% statistics) &rarr; Paste page text &rarr; Generate answers box-by-box or sequentially with in-line Chatbot Copilots.
           </p>
         </div>
 
@@ -834,7 +860,7 @@ INSTRUCTIONS:
 
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
           <p className="text-xs text-on-surface-variant italic">
-            The AI Agent will use this 500-word Idea as the master truth source to answer all form questions.
+            Knowledge Vault linked: <strong className="text-primary">{realOrgName}</strong> ({vaultDocumentsSummary}).
           </p>
           <button
             type="button"
@@ -870,7 +896,7 @@ INSTRUCTIONS:
           <textarea
             rows={5}
             value={comprehensiveIdea}
-            onChange={(e) => setComprehensiveIdea(e.target.value)}
+            onChange={(e) => setComprehensiveIdea(cleanMarkdownSymbols(e.target.value))}
             className="w-full rounded-xl border border-outline-variant dark:border-slate-700 bg-surface-container-low dark:bg-slate-950 p-3 text-xs text-on-surface dark:text-slate-100 font-medium focus:border-primary focus:outline-none leading-relaxed"
           />
         </div>
@@ -927,7 +953,7 @@ INSTRUCTIONS:
             </span>
             {isAnsweringSequential && (
               <span className="text-xs font-mono text-primary font-bold animate-pulse">
-                &bull; Researching Q{currentProcessingIndex} of {currentBatchFields.length}: "{processingFieldLabel.slice(0, 24)}..."
+                &bull; Answering Q{currentProcessingIndex} of {currentBatchFields.length}: "{processingFieldLabel.slice(0, 24)}..."
               </span>
             )}
           </div>
@@ -978,12 +1004,12 @@ INSTRUCTIONS:
               {isAnsweringSequential ? (
                 <>
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Agent Answering One-by-One ({currentProcessingIndex}/{currentBatchFields.length})...</span>
+                  <span>Answering ({currentProcessingIndex}/{currentBatchFields.length})...</span>
                 </>
               ) : (
                 <>
                   <Wand2 className="w-3.5 h-3.5 text-amber-300" />
-                  <span>⚡ Answer Page {currentPageBatch} Questions One-by-One</span>
+                  <span>⚡ Answer Page {currentPageBatch} Questions Sequentially</span>
                 </>
               )}
             </button>
@@ -994,12 +1020,14 @@ INSTRUCTIONS:
         <div className="space-y-4 pt-2">
           {currentBatchFields.map((field, idx) => {
             const isCopilotOpen = activeCopilotId === field.id;
+            const isGeneratingThis = generatingFieldId === field.id;
 
             return (
               <div
                 key={field.id}
-                className="p-4 rounded-xl border border-outline-variant/70 bg-surface-container-low dark:bg-slate-950 space-y-3 transition shadow-xs"
+                className="p-4 rounded-xl border border-outline-variant/70 bg-surface-container-low dark:bg-slate-950 space-y-3 transition shadow-xs hover:border-primary/50"
               >
+                {/* Field Top Bar */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-outline-variant/40 pb-2">
                   <div className="flex items-center space-x-2">
                     <span className="w-5 h-5 rounded-md bg-surface-container text-on-surface font-mono text-[11px] font-bold flex items-center justify-center shrink-0">
@@ -1021,15 +1049,41 @@ INSTRUCTIONS:
                       {field.wordCount} {field.wordLimit ? `/ ${field.wordLimit}` : ''} words
                     </span>
 
+                    {/* Generate Single Answer Button */}
+                    <button
+                      type="button"
+                      disabled={isGeneratingThis || isAnsweringSequential}
+                      onClick={() => handleGenerateSingleFieldAnswer(field.id)}
+                      className="text-xs px-2.5 py-1 rounded-lg border border-primary/30 bg-primary/10 text-primary font-bold hover:bg-primary/20 flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    >
+                      {isGeneratingThis ? (
+                        <>
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                          <span>Generating...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles className="w-3 h-3 text-amber-500" />
+                          <span>Generate Answer</span>
+                        </>
+                      )}
+                    </button>
+
+                    {/* Copilot Toggle */}
                     <button
                       type="button"
                       onClick={() => setActiveCopilotId(isCopilotOpen ? null : field.id)}
-                      className="text-xs px-2.5 py-1 rounded-lg border border-outline-variant bg-surface-container-lowest text-indigo-600 dark:text-indigo-400 font-bold hover:bg-surface-container flex items-center gap-1 cursor-pointer"
+                      className={`text-xs px-2.5 py-1 rounded-lg border transition flex items-center gap-1 cursor-pointer font-bold ${
+                        isCopilotOpen
+                          ? 'bg-indigo-600 text-white border-indigo-600'
+                          : 'bg-surface-container-lowest border-outline-variant text-indigo-600 dark:text-indigo-400 hover:bg-surface-container'
+                      }`}
                     >
                       <Bot className="w-3 h-3" />
-                      <span>Copilot</span>
+                      <span>{isCopilotOpen ? 'Close Chatbot' : 'Chatbot Copilot'}</span>
                     </button>
 
+                    {/* Copy Button */}
                     <button
                       type="button"
                       onClick={() => handleCopySingleField(field.id, field.suggestedAnswer)}
@@ -1059,56 +1113,103 @@ INSTRUCTIONS:
                   </div>
                 </div>
 
+                {/* Answer Box */}
                 <textarea
                   rows={field.label.length < 50 && !field.wordLimit ? 2 : 4}
                   value={field.suggestedAnswer}
                   onChange={(e) => {
-                    const val = e.target.value;
-                    setAllMasterFields((prev) =>
-                      prev.map((f) =>
-                        f.id === field.id
-                          ? {
-                              ...f,
-                              suggestedAnswer: val,
-                              wordCount: calculateWords(val),
-                              charCount: calculateChars(val),
-                            }
-                          : f
-                      )
-                    );
+                    const val = cleanMarkdownSymbols(e.target.value);
+                    updateFieldAnswer(field.id, val);
                   }}
-                  placeholder="Answer will be synthesized one-by-one by the agent based on the 500-word Idea..."
+                  placeholder="Click '⚡ Generate Answer' above or 'Answer Sequentially' to formulate a response from the 500-word Idea..."
                   className="w-full rounded-lg border border-outline-variant/60 bg-surface-container-lowest dark:bg-slate-900 p-3 text-xs text-on-surface dark:text-slate-100 font-medium focus:border-primary focus:outline-none leading-relaxed"
                 />
 
-                {/* In-Field Copilot Box */}
+                {/* IN-LINE CHATBOT COPILOT DRAWER (WITH 1-CLICK CHIPS FROM AIGENERATORVIEW2) */}
                 {isCopilotOpen && (
-                  <div className="bg-indigo-50/80 dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 rounded-xl p-3 flex gap-2">
-                    <input
-                      type="text"
-                      value={copilotPrompts[field.id] || ''}
-                      onChange={(e) =>
-                        setCopilotPrompts((prev) => ({ ...prev, [field.id]: e.target.value }))
-                      }
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') handleSendCopilotRefine(field.id);
-                      }}
-                      placeholder="e.g. 'Make it 75 words', 'Add local clinic stats', 'Make it concise'..."
-                      className="flex-1 px-3 py-1.5 rounded-lg border border-outline-variant bg-surface-container-lowest text-xs text-on-surface dark:text-white focus:outline-none focus:border-indigo-600"
-                    />
-                    <button
-                      type="button"
-                      disabled={isCopilotLoading || !(copilotPrompts[field.id] || '').trim()}
-                      onClick={() => handleSendCopilotRefine(field.id)}
-                      className="px-3.5 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                    >
-                      {isCopilotLoading ? (
-                        <Loader2 className="w-3 h-3 animate-spin" />
-                      ) : (
-                        <Send className="w-3 h-3" />
-                      )}
-                      <span>Update</span>
-                    </button>
+                  <div className="bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 rounded-xl p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between text-indigo-700 dark:text-indigo-300">
+                      <div className="flex items-center space-x-1.5 font-bold text-xs">
+                        <Bot className="w-4 h-4 text-indigo-600" />
+                        <span>Gemini Field Copilot: Chat &amp; Refine This Specific Answer</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveCopilotId(null)}
+                        className="text-on-surface-variant hover:text-on-surface"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    {/* 1-Click Quick Instruction Chips */}
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleSendCopilotRefine(
+                            field.id,
+                            'Rewrite this answer in very basic, plain English. Shorten long sentences and remove all jargon.'
+                          )
+                        }
+                        className="text-[10px] bg-surface-container-lowest border border-indigo-300 dark:border-indigo-700 px-2 py-0.5 rounded-md hover:bg-indigo-100 font-bold text-indigo-800 dark:text-indigo-300 cursor-pointer"
+                      >
+                        ✨ Make English Basic
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleSendCopilotRefine(
+                            field.id,
+                            'Enrich this response with 40% concrete statistics, quantifiable beneficiary numbers, and percentages from the master idea.'
+                          )
+                        }
+                        className="text-[10px] bg-surface-container-lowest border border-indigo-300 dark:border-indigo-700 px-2 py-0.5 rounded-md hover:bg-indigo-100 font-bold text-indigo-800 dark:text-indigo-300 cursor-pointer"
+                      >
+                        📊 Add 40% Statistics
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleSendCopilotRefine(
+                            field.id,
+                            'Make this concise, punchy, and direct without losing core deliverables.'
+                          )
+                        }
+                        className="text-[10px] bg-surface-container-lowest border border-indigo-300 dark:border-indigo-700 px-2 py-0.5 rounded-md hover:bg-indigo-100 font-bold text-indigo-800 dark:text-indigo-300 cursor-pointer"
+                      >
+                        ✂️ Make Concise
+                      </button>
+                    </div>
+
+                    {/* Chat Input */}
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={copilotPrompts[field.id] || ''}
+                        onChange={(e) =>
+                          setCopilotPrompts((prev) => ({ ...prev, [field.id]: e.target.value }))
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') handleSendCopilotRefine(field.id);
+                        }}
+                        placeholder="Type instruction (e.g., 'Make it 50 words', 'Emphasize female leadership', 'Add budget breakdown')..."
+                        className="flex-1 px-3 py-1.5 rounded-lg border border-outline-variant bg-surface-container-lowest text-xs text-on-surface dark:text-white focus:outline-none focus:border-indigo-600"
+                      />
+                      <button
+                        type="button"
+                        disabled={isCopilotLoading || !(copilotPrompts[field.id] || '').trim()}
+                        onClick={() => handleSendCopilotRefine(field.id)}
+                        className="px-3.5 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      >
+                        {isCopilotLoading ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Send className="w-3 h-3" />
+                        )}
+                        <span>Ask Agent</span>
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
