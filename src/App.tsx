@@ -14,6 +14,7 @@ import { GrantMatchmakerView } from './components/GrantMatchmakerView';
 import { AiGeneratorView } from './components/AiGeneratorView';
 import { AiGeneratorView2 } from './components/AiGeneratorView2';
 import { AutoFillView } from './components/AutoFillView';
+import { TemplateFillView } from './components/TemplateFillView';
 import { NgoDatabaseView } from './components/NgoDatabaseView';
 import { TeamBillingView } from './components/TeamBillingView';
 import { SettingsView } from './components/SettingsView';
@@ -275,11 +276,9 @@ export default function App() {
     showToast('Restored multi-tenant SaaS baseline.');
   };
 
-  // Synchronize target grant opportunity across the stepped AI Agent and workspace
   const handleApplyGrant = (grant: GrantOpportunity) => {
     const nextProposal = buildProposalFromGrant(grant, activeWorkspace.ngoProfile);
 
-    // Sync seed narrative, portal link, and guidelines to the stepped agent storage
     try {
       const guidelinesDraft = `FUNDER: ${grant.funder}
 FUNDING AMOUNT: Up to $${(Number(grant.amount) || 0).toLocaleString()} USD
@@ -293,28 +292,11 @@ ${grant.rfpPrompt || 'Adhere strictly to all character/word limits and ground an
         grant.description ||
         `Comprehensive implementation for ${grant.title} addressing key community benchmarks. Budget request: $${(Number(grant.amount) || 0).toLocaleString()} USD.`;
 
-      localStorage.setItem('draft_donor_guidelines_agent', guidelinesDraft);
-      localStorage.setItem('draft_project_idea_agent', seedNarrative);
-      localStorage.setItem('draft_form_scrape_url_agent', grant.portalUrl || '');
-
-      // Seamlessly inject funder details into the active wizard session if already initialized
-      const existingWizardRaw = localStorage.getItem('draft_wizard_session_v2');
-      if (existingWizardRaw) {
-        const parsed = JSON.parse(existingWizardRaw);
-        parsed.funderName = grant.funder;
-        parsed.portalUrl = grant.portalUrl || '';
-        if (parsed.steps?.[1]?.fields) {
-          const titleField = parsed.steps[1].fields.find(
-            (f: any) => f.id === 'narrative_title' || f.name === 'projectTitle'
-          );
-          if (titleField && !titleField.suggestedAnswer) {
-            titleField.suggestedAnswer = grant.title;
-          }
-        }
-        localStorage.setItem('draft_wizard_session_v2', JSON.stringify(parsed));
-      }
+      localStorage.setItem('draft_funder_rfp_agent', guidelinesDraft);
+      localStorage.setItem('draft_seed_brief_agent', seedNarrative);
+      localStorage.setItem('draft_comprehensive_idea_agent', seedNarrative);
     } catch (e) {
-      console.warn('Failed to pre-seed wizard storage:', e);
+      console.warn('Failed to pre-seed generator storage:', e);
     }
 
     updateActiveWorkspace((prev) => ({
@@ -325,7 +307,7 @@ ${grant.rfpPrompt || 'Adhere strictly to all character/word limits and ground an
         {
           id: `msg-init-${Date.now()}`,
           role: 'assistant',
-          content: `Loaded "${grant.title}" (${grant.funder}, $${(Number(grant.amount) || 0).toLocaleString()}). Stepped Wizard and Field Copilots initialized.`,
+          content: `Loaded "${grant.title}" (${grant.funder}, $${(Number(grant.amount) || 0).toLocaleString()}). Grant Form Agent & Template Auto-Fill ready.`,
           timestamp: 'Just now',
         },
       ],
@@ -671,6 +653,14 @@ ${grant.rfpPrompt || 'Adhere strictly to all character/word limits and ground an
 
               {activeRoute === 'generator2' && (
                 <AiGeneratorView2
+                  ngoProfile={activeWorkspace.ngoProfile}
+                  orgProfileText={activeWorkspace.orgProfileText}
+                  onNotify={showToast}
+                />
+              )}
+
+              {activeRoute === 'template-fill' && (
+                <TemplateFillView
                   ngoProfile={activeWorkspace.ngoProfile}
                   orgProfileText={activeWorkspace.orgProfileText}
                   onNotify={showToast}

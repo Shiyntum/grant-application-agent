@@ -77,6 +77,22 @@
   .text-balance {
     text-wrap: balance;
   }
+
+  /* Custom scrollbars for data tables and sheets */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--color-outline-variant);
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--color-outline);
+  }
 }
 
 @media print {
@@ -97,5 +113,13 @@
   body {
     background: #ffffff !important;
     color: #111827 !important;
+  }
+  table {
+    border-collapse: collapse !important;
+    width: 100% !important;
+  }
+  th, td {
+    border: 1pt solid #cbd5e1 !important;
+    padding: 6pt 8pt !important;
   }
 }
