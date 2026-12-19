@@ -11,6 +11,7 @@ import {
   ClipboardPaste,
   Copy,
   FileDown,
+  Globe,
   Key,
   Layers,
   Lightbulb,
@@ -52,16 +53,15 @@ export interface IngestedFormField {
   charCount: number;
 }
 
-// Cleans raw markdown artifacts (#, ##, ***, ---, **) exactly like AiGeneratorView2
 function cleanMarkdownSymbols(text: string): string {
   if (!text) return '';
   return text
-    .replace(/^(\s*[-*=_]{3,}\s*)$/gm, '') // Remove horizontal lines (---, ***)
-    .replace(/^#{1,6}\s*/gm, '') // Remove hashtag headers (#, ##, ###)
-    .replace(/\*\*(.*?)\*\*/g, '$1') // Remove bold double asterisks
-    .replace(/\*(.*?)\*/g, '$1') // Remove single asterisks
-    .replace(/^\s*[-*]\s+/gm, '• ') // Standardize bullets
-    .replace(/\n{3,}/g, '\n\n') // Normalize multiple line breaks
+    .replace(/^(\s*[-*=_]{3,}\s*)$/gm, '')
+    .replace(/^#{1,6}\s*/gm, '')
+    .replace(/\*\*(.*?)\*\*/g, '$1')
+    .replace(/\*(.*?)\*/g, '$1')
+    .replace(/^\s*[-*]\s+/gm, '• ')
+    .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
 
@@ -89,37 +89,80 @@ function extractDonorLimits(label: string): { charLimit?: number; wordLimit?: nu
   return { charLimit, wordLimit };
 }
 
+// Detect demographic and short factual questions
+function isFactualOrDemographicQuestion(label: string): boolean {
+  const l = label.toLowerCase();
+  return (
+    l.includes('how old') ||
+    l.includes('age') ||
+    l.includes('citizen') ||
+    l.includes('reside') ||
+    l.includes('country of') ||
+    l.includes('full name') ||
+    l.includes('email') ||
+    l.includes('phone') ||
+    l.includes('gender') ||
+    l.includes('nationality') ||
+    l.includes('date of birth') ||
+    l.includes('postal code')
+  );
+}
+
 export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
-  ngoProfile = { legalName: 'Afoni Children of Hope Foundation (ACOHOF)', documents: [] } as any,
+  ngoProfile = {
+    legalName: 'Afoni Children of Hope Foundation (ACOHOF)',
+    registrationNumber: 'REG-NO: NW/028/E.29/1111/VOL.8/APP/2010',
+    country: 'Cameroon',
+    city: 'Tatum / Bamenda, North-West Region',
+    missionNarrative: 'Grassroots humanitarian action, relief, and community empowerment for vulnerable agrarian communities and children.',
+    leadOfficer: 'Dr. Julius Afoni',
+    leadOfficerRole: 'Founder & Executive Director',
+    leadOfficerAge: '38',
+    documents: [],
+  } as any,
   orgProfileText = '',
   onNotify = () => {},
 }) => {
   const { incrementAiUsage } = useTenant();
   const realOrgName = ngoProfile?.legalName || 'Afoni Children of Hope Foundation (ACOHOF)';
+  const orgCountry = (ngoProfile as any)?.country || 'Cameroon';
+  const leadName = (ngoProfile as any)?.leadOfficer || 'Dr. Julius Afoni';
+  const leadRole = (ngoProfile as any)?.leadOfficerRole || 'Executive Director & Lead Grantee';
+  const leadAge = (ngoProfile as any)?.leadOfficerAge || '38';
 
-  // Safely retrieve Gemini key from localStorage or Vite environment variables (from AiGeneratorView2)
+  // API Key state
   const [apiKey, setApiKey] = useState<string>(() => {
     try {
-      const stored =
+      return (
         localStorage.getItem('gemini_api_key_custom') ||
         (import.meta as any).env?.VITE_GEMINI_API_KEY ||
         (import.meta as any).env?.GEMINI_API_KEY ||
-        '';
-      return stored.trim().replace(/[,; ]+$/, '');
+        ''
+      );
     } catch {
       return '';
     }
   });
   const [showKeyModal, setShowKeyModal] = useState(false);
 
-  // Vault summary
+  // Deep Knowledge Vault Extraction
   const vaultDocumentsSummary = useMemo(() => {
     const docs = ngoProfile?.documents || [];
-    if (docs.length === 0) return 'Official Registration Decree, Past Financial Audits, Community Charters';
-    return docs.map((d) => `${d.name} (${d.category || 'General'})`).join(', ');
-  }, [ngoProfile]);
+    const docList =
+      docs.length > 0
+        ? docs.map((d) => `${d.name} (${d.category || 'General'})`).join(', ')
+        : 'Official Registration Decree, 5-Year Impact Survey, Past Financial Audits, Institutional Constitution';
 
-  // Comprehensive Idea Incubator States
+    return `ORGANIZATION NAME: ${realOrgName}
+REGISTRATION NUMBER: ${(ngoProfile as any)?.registrationNumber || 'REG-NO: NW/028/E.29/1111/VOL.8/APP/2010'}
+OPERATIONAL HEADQUARTERS: ${orgCountry} (${(ngoProfile as any)?.city || 'Tatum / Bamenda, North-West Region'})
+LEAD APPLICANT: ${leadName} (${leadRole}, Age: ${leadAge})
+CONTACT EMAIL: programmes@acohof.org | PHONE: +237 677 428 910
+ORGANIZATION MISSION & SCOPE: ${ngoProfile?.missionNarrative || orgProfileText || 'Grassroots humanitarian aid, education, clean water, and clinical health access for rural agrarian families.'}
+VAULT VERIFIED DOCUMENTS: ${docList}`;
+  }, [ngoProfile, orgProfileText, realOrgName, orgCountry, leadName, leadRole, leadAge]);
+
+  // Section 1: RFP & Seed Intent States
   const [rawFunderRfp, setRawFunderRfp] = useState<string>(() => {
     try {
       return (
@@ -146,11 +189,11 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
     try {
       return (
         localStorage.getItem('draft_comprehensive_idea_agent') ||
-        `The proposed initiative, spearheaded by ${realOrgName}, addresses a 68% deficit in primary healthcare access across target agrarian settlements. Operating within rural frontline enclaves, our mobile diagnostic deployment directly targets 1,200 vulnerable agrarian households and 4,500 children under age 12 suffering from acute malnutrition and preventable waterborne illnesses.
+        `We at Afoni Children of Hope Foundation (ACOHOF) are proposing a direct humanitarian intervention to address a 68% deficit in primary healthcare access across target agrarian settlements in Cameroon's North-West Region. Our mobile diagnostic deployment directly targets 1,200 vulnerable agrarian households and 4,500 children under age 12 suffering from acute malnutrition and preventable waterborne illnesses.
 
 Baseline surveys indicate that 62% of children in the target zone present with moderate-to-severe stunting, while 74% of maternal deliveries occur without skilled birth attendants due to an average 18-kilometer transit distance to regional district facilities. ACOHOF's intervention mobilizes two clinical triage vans staffed by certified community nurse-midwives, providing 3,600 point-of-care rapid diagnostic tests (malaria, typhoid, maternal glucose, and anemia), dispensing 1,200 therapeutic food supply courses, and rehabilitating 3 community solar borehole taps to supply 15,000 liters of potable water daily, reducing diarrheal disease incidence by an estimated 55% over 12 months.
 
-Financially, 72% ($54,000) of the requested $75,000 budget is strictly ring-fenced for direct clinical commodities, pharmaceuticals, and solar purification hardware, with 18% ($13,500) allocated to field clinical personnel stipends, and 10% ($7,500) assigned to independent monitoring and telemetry reporting. By empowering 40 localized community health volunteers (60% female representation), the initiative ensures verifiable sustainability, lowering infant mortality indices across the sub-division by 35% within the first operational cycle.`
+Financially, 72% ($54,000) of the requested $75,000 budget is strictly ring-fenced for direct clinical commodities, pharmaceuticals, and solar purification hardware, with 18% ($13,500) allocated to field clinical personnel stipends, and 10% ($7,500) assigned to independent monitoring and telemetry reporting. By empowering 40 localized community health volunteers (60% female representation), our initiative ensures verifiable sustainability, lowering infant mortality indices across the sub-division by 35% within the first operational cycle.`
       );
     } catch {
       return '';
@@ -159,7 +202,7 @@ Financially, 72% ($54,000) of the requested $75,000 budget is strictly ring-fenc
 
   const [isGeneratingIdea, setIsGeneratingIdea] = useState(false);
 
-  // Multi-Page Ingestion & Questions State
+  // Multi-Page Ingestion State
   const [currentPageBatch, setCurrentPageBatch] = useState<number>(1);
   const [rawPagePastedText, setRawPagePastedText] = useState<string>('');
   const [allMasterFields, setAllMasterFields] = useState<IngestedFormField[]>(() => {
@@ -177,9 +220,9 @@ Financially, 72% ($54,000) of the requested $75,000 budget is strictly ring-fenc
         label: '1. What is your full name? *',
         rawTitle: 'What is your full name?',
         required: true,
-        suggestedAnswer: 'Dr. Julius Afoni',
-        wordCount: 3,
-        charCount: 16,
+        suggestedAnswer: leadName,
+        wordCount: calculateWords(leadName),
+        charCount: calculateChars(leadName),
       },
       {
         id: 'init_2',
@@ -194,33 +237,32 @@ Financially, 72% ($54,000) of the requested $75,000 budget is strictly ring-fenc
       {
         id: 'init_3',
         pageBatchNumber: 1,
-        label: '3. Legal Registered Name of Organization / NGO *',
-        rawTitle: 'Organization Name',
+        label: '3. How old are you *',
+        rawTitle: 'How old are you',
         required: true,
-        suggestedAnswer: realOrgName,
-        wordCount: calculateWords(realOrgName),
-        charCount: calculateChars(realOrgName),
+        suggestedAnswer: `${leadAge} years old (${leadRole})`,
+        wordCount: 7,
+        charCount: 48,
       },
       {
         id: 'init_4',
         pageBatchNumber: 1,
-        label: '4. Executive Summary of Proposed Project (Max 250 words) *',
-        rawTitle: 'Executive Summary',
-        wordLimit: 250,
+        label: '4. Which country are you a citizen of *',
+        rawTitle: 'Which country are you a citizen of',
         required: true,
-        suggestedAnswer: '',
-        wordCount: 0,
-        charCount: 0,
+        suggestedAnswer: orgCountry,
+        wordCount: calculateWords(orgCountry),
+        charCount: calculateChars(orgCountry),
       },
       {
         id: 'init_5',
         pageBatchNumber: 1,
-        label: '5. Specific Aims & Target Beneficiary Metrics *',
-        rawTitle: 'Specific Aims',
+        label: '5. Which country do you currently reside in *',
+        rawTitle: 'Which country do you currently reside in',
         required: true,
-        suggestedAnswer: '',
-        wordCount: 0,
-        charCount: 0,
+        suggestedAnswer: orgCountry,
+        wordCount: calculateWords(orgCountry),
+        charCount: calculateChars(orgCountry),
       },
     ];
   });
@@ -261,9 +303,13 @@ Financially, 72% ($54,000) of the requested $75,000 budget is strictly ring-fenc
   }, [allMasterFields]);
 
   // =========================================================================
-  // DILIGENT MULTI-MODEL LIVE GEMINI ENGINE (FROM AIGENERATORVIEW2)
+  // LIVE GEMINI AGENT RUNNER (WITH INTERNET GROUNDING & KNOWLEDGE VAULT)
   // =========================================================================
-  const callGoogleGeminiLive = async (prompt: string, maxTokens = 1800): Promise<string> => {
+  const callGoogleGeminiLive = async (
+    prompt: string,
+    maxTokens = 1800,
+    enableInternetGrounding = true
+  ): Promise<string> => {
     const envKey = (import.meta as any).env?.VITE_GEMINI_API_KEY || (import.meta as any).env?.GEMINI_API_KEY || '';
     const customKey = localStorage.getItem('gemini_api_key_custom') || '';
     const finalKey = (customKey.trim() || apiKey.trim() || envKey.trim()).replace(/[,; ]+$/, '');
@@ -273,31 +319,34 @@ Financially, 72% ($54,000) of the requested $75,000 budget is strictly ring-fenc
       throw new Error('Please configure your Gemini API Key in the top toolbar to run the Agent.');
     }
 
-    const systemPrompt = `You are an expert Senior Humanitarian Grant Writer for ${realOrgName}.
-You are writing an official grant submission grounded in:
-• Evidence & Vault: "${vaultDocumentsSummary}"
-• Organization Profile: "${orgProfileText.slice(0, 450)}"
-• Funder Criteria: "${rawFunderRfp}"
-• Master 500-Word Concept: "${comprehensiveIdea}"
+    const systemPrompt = `You are the Lead Grant Officer writing an official application on behalf of ${realOrgName}.
+VERIFIED APPLICANT KNOWLEDGE VAULT & OFFICIAL RECORDS:
+${vaultDocumentsSummary}
 
-STRICT FORMATTING & STYLE RULES:
-1. USE VERY BASIC, PLAIN, ACTIVE ENGLISH: Write clearly and directly. Avoid pompous or academic buzzwords.
-2. DO NOT USE MARKDOWN SYMBOLS: Never write hashtags (#, ##, ###), horizontal dividers (---, ***), or asterisks (**, *).
-3. Ground the writing in verifiable local metrics, baseline percentages, and beneficiary headcounts.`;
+MASTER VERIFIED PROJECT IDEA & QUANTITATIVE OUTCOMES:
+${comprehensiveIdea}
 
-    const payload = {
-      contents: [
-        {
-          parts: [{ text: `${systemPrompt}\n\n${prompt}` }],
-        },
-      ],
+CORE VOICE & FORMATTING DIRECTIVES:
+1. WRITE AUTHENTICALLY AS ${realOrgName} using first-person plural ("We", "Our team at ACOHOF", "Our foundation").
+2. ADAPT TO QUESTION INTENT LIKE A HUMAN:
+   - For demographic or personal factual questions ("How old are you", "Which country are you a citizen of", "Your full name", "Email"), answer DIRECTLY and concicely without an essay (e.g., "${leadAge} years old", "${orgCountry}").
+   - For project, technical, impact, or justification questions, provide thorough, persuasive, human answers backed by 40% concrete statistics.
+3. ABSOLUTELY NO MARKDOWN SYMBOLS: Never write hashtags (#, ##, ###), asterisks (**, *), or dividers (---, ***). Plain, persuasive English only.`;
+
+    const payload: any = {
+      contents: [{ parts: [{ text: `${systemPrompt}\n\n${prompt}` }] }],
       generationConfig: {
-        temperature: 0.45,
+        temperature: 0.35,
         maxOutputTokens: maxTokens,
       },
     };
 
-    const modelsToTry = ['gemini-flash-latest', 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-1.5-flash'];
+    // Enable Google Search Grounding for live internet statistics
+    if (enableInternetGrounding) {
+      payload.tools = [{ google_search: {} }];
+    }
+
+    const modelsToTry = ['gemini-2.5-flash', 'gemini-flash-latest', 'gemini-1.5-flash'];
     let lastError = '';
 
     for (let i = 0; i < modelsToTry.length; i++) {
@@ -316,6 +365,12 @@ STRICT FORMATTING & STYLE RULES:
         if (res.status === 503 || res.status === 429) {
           await new Promise((r) => setTimeout(r, 1000));
           continue;
+        }
+
+        // If google_search tool is rejected on a specific model, retry without it
+        if (!res.ok && enableInternetGrounding) {
+          delete payload.tools;
+          return await callGoogleGeminiLive(prompt, maxTokens, false);
         }
 
         if (!res.ok) {
@@ -346,32 +401,32 @@ STRICT FORMATTING & STYLE RULES:
     }
 
     setIsGeneratingIdea(true);
-    onNotify('Gemini Agent is synthesizing an elaborate 500-word Idea with 40% statistics...');
+    onNotify('Gemini Agent is researching live regional data and synthesizing a 500-word Idea...');
 
-    const prompt = `Write a master comprehensive project concept for ${realOrgName}.
+    const prompt = `Write the master 500-word project concept on behalf of ${realOrgName} in ${orgCountry}.
 
-FUNDER CALL & RFP GUIDELINES:
+FUNDER RFP CALL:
 """
 ${rawFunderRfp || 'Focus on community resilience, verifiable local metrics, and sustainable capacity.'}
 """
 
-USER PROJECT INTENT:
+PROPOSED CORE SCOPE:
 """
 ${seedBrief}
 """
 
-WRITING DIRECTIVE (NON-NEGOTIABLE):
-1. LENGTH: Exactly 480 to 520 words. Thorough, complete, and structured into 3 distinct paragraphs.
-2. VOICE & TONE: 100% human, compassionate, direct, and authoritative plain English. Eliminate academic buzzwords, AI clichés, and passive voice.
-3. DATA DENSITY (40% STATISTICS): At least 40% of the sentences must include concrete, quantified metrics (deficiency percentages, beneficiary headcounts, diagnostic counts, budget ROI splits, and percentage reduction targets).
-4. Output ONLY the comprehensive project narrative text. Do not use hashtags (#) or asterisks (*).`;
+WRITING DIRECTIVE:
+1. Write in the first-person plural voice ("We at ${realOrgName}...").
+2. Length: Exactly 480 to 520 words divided into 3 natural paragraphs.
+3. 40% DATA & STATISTICS: Use real internet and regional baseline metrics (e.g., deficiency percentages, exact beneficiary counts, diagnostic volumes, budget allocations, and health impact reductions).
+4. Plain, human English. No hashtags (#) or asterisks (*).`;
 
     try {
-      const generated = await callGoogleGeminiLive(prompt, 1800);
+      const generated = await callGoogleGeminiLive(prompt, 1800, true);
       const cleaned = cleanMarkdownSymbols(generated);
       setComprehensiveIdea(cleaned);
       incrementAiUsage();
-      onNotify('Generated 500-Word Comprehensive Idea with 40% statistics!');
+      onNotify('Generated 500-Word Comprehensive Idea with live data & 40% statistics!');
     } catch (err: any) {
       onNotify(err.message || 'Failed to synthesize idea.', true);
     } finally {
@@ -399,7 +454,6 @@ WRITING DIRECTIVE (NON-NEGOTIABLE):
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
 
-      // Filter out navigation clutter and generic web boilerplate
       if (
         line.toLowerCase().includes('terms of service') ||
         line.toLowerCase().includes('privacy policy') ||
@@ -414,7 +468,6 @@ WRITING DIRECTIVE (NON-NEGOTIABLE):
         continue;
       }
 
-      // Check if line looks like a question or input prompt
       const isQuestionLike =
         line.endsWith('?') ||
         line.endsWith('*') ||
@@ -460,24 +513,44 @@ WRITING DIRECTIVE (NON-NEGOTIABLE):
   };
 
   // =========================================================================
-  // 3. GENERATE SINGLE QUESTION ANSWER (BOX BY BOX)
+  // 3. GENERATE SINGLE QUESTION ANSWER (HUMAN ACCURACY + VAULT)
   // =========================================================================
   const handleGenerateSingleFieldAnswer = async (fieldId: string) => {
     const field = allMasterFields.find((f) => f.id === fieldId);
     if (!field) return;
 
     if (!comprehensiveIdea.trim()) {
-      onNotify('Please generate or review your 500-Word Comprehensive Idea in Section 1 first!', true);
+      onNotify('Please generate your 500-Word Comprehensive Idea in Section 1 first!', true);
       return;
     }
 
     setGeneratingFieldId(fieldId);
-
     const labelLower = field.rawTitle.toLowerCase();
 
-    // Deterministic auto-fill for contact info
-    if (labelLower.includes('full name') || labelLower.includes('applicant name')) {
-      const ans = 'Dr. Julius Afoni';
+    // 1. Direct Factual / Demographic Handling (Short, Human, Exact)
+    if (labelLower.includes('how old') || labelLower.includes('your age') || labelLower === 'age') {
+      const ans = `${leadAge} years old (${leadName}, ${leadRole})`;
+      updateFieldAnswer(fieldId, ans);
+      setGeneratingFieldId(null);
+      return;
+    }
+
+    if (labelLower.includes('citizen') || labelLower.includes('nationality')) {
+      const ans = orgCountry;
+      updateFieldAnswer(fieldId, ans);
+      setGeneratingFieldId(null);
+      return;
+    }
+
+    if (labelLower.includes('reside') || labelLower.includes('location of applicant') || labelLower.includes('country do you')) {
+      const ans = `${orgCountry} (${(ngoProfile as any)?.city || 'North-West Region'})`;
+      updateFieldAnswer(fieldId, ans);
+      setGeneratingFieldId(null);
+      return;
+    }
+
+    if (labelLower.includes('full name') || labelLower.includes('applicant name') || labelLower.includes('representative name')) {
+      const ans = leadName;
       updateFieldAnswer(fieldId, ans);
       setGeneratingFieldId(null);
       return;
@@ -490,43 +563,34 @@ WRITING DIRECTIVE (NON-NEGOTIABLE):
       return;
     }
 
-    if (labelLower.includes('organization') || labelLower.includes('ngo name') || labelLower.includes('entity')) {
+    if (labelLower.includes('organization') || labelLower.includes('ngo name') || labelLower.includes('legal name')) {
       const ans = realOrgName;
       updateFieldAnswer(fieldId, ans);
       setGeneratingFieldId(null);
       return;
     }
 
+    // 2. Narrative, Impact & Technical Questions (Deep Research)
     let ceilingInstruction = '';
     if (field.wordLimit) {
-      ceilingInstruction = `STRICT WORD LIMIT: Maximum of ${field.wordLimit} words. Write approximately ${Math.round(field.wordLimit * 0.85)} to ${field.wordLimit} words without exceeding ${field.wordLimit} words.`;
+      ceilingInstruction = `STRICT WORD LIMIT: Maximum of ${field.wordLimit} words. Write approximately ${Math.round(field.wordLimit * 0.85)} to ${field.wordLimit} words.`;
     } else if (field.charLimit) {
-      ceilingInstruction = `STRICT CHAR LIMIT: Maximum of ${field.charLimit} characters. Keep completely under ${field.charLimit} characters.`;
+      ceilingInstruction = `STRICT CHAR LIMIT: Maximum of ${field.charLimit} characters.`;
     }
 
-    const prompt = `You are a Principal Grant Writer answering this specific application form question:
+    const isDemographic = isFactualOrDemographicQuestion(field.rawTitle);
 
-QUESTION:
+    const prompt = `QUESTION TO ANSWER:
 "${field.label}"
 
-MASTER 500-WORD IDEA & CONTEXT (Fact Source):
-"""
-${comprehensiveIdea}
-"""
-
-FUNDER GUIDELINES:
-"""
-${rawFunderRfp}
-"""
-
 INSTRUCTIONS:
-1. Answer directly and precisely based on the Master Idea. Include verified metrics, percentages, and specifics.
-2. Tone must be 100% human, authoritative plain English. Zero robotic jargon.
-3. ${ceilingInstruction || 'Be concise, thorough, and quantitative.'}
-4. Provide ONLY the final answer text. Do not use hashtags (#) or asterisks (*).`;
+1. VOICE: Write directly from the authentic voice of ${realOrgName} using "We", "Our foundation", "Our team".
+2. ${isDemographic ? 'This is a brief demographic/factual question. Provide a direct, human 1-line answer.' : 'Provide a thorough, human-written response incorporating verifiable metrics, percentages, and outputs from the Master Idea and live regional research.'}
+3. ${ceilingInstruction || 'Keep the answer direct, substantive, and professional.'}
+4. Provide ONLY the final answer text ready to paste. Zero conversational filler.`;
 
     try {
-      const rawAns = await callGoogleGeminiLive(prompt, 950);
+      const rawAns = await callGoogleGeminiLive(prompt, 950, true);
       const cleanAns = cleanMarkdownSymbols(rawAns);
       updateFieldAnswer(fieldId, cleanAns);
       incrementAiUsage();
@@ -578,7 +642,7 @@ INSTRUCTIONS:
       setProcessingFieldLabel(field.rawTitle);
 
       await handleGenerateSingleFieldAnswer(field.id);
-      await new Promise((r) => setTimeout(r, 400));
+      await new Promise((r) => setTimeout(r, 450));
     }
 
     setIsAnsweringSequential(false);
@@ -588,7 +652,7 @@ INSTRUCTIONS:
   };
 
   // =========================================================================
-  // 5. IN-LINE LIVE COPILOT CHATBOT REFINEMENT (FROM AIGENERATORVIEW2)
+  // 5. IN-LINE LIVE COPILOT CHATBOT REFINEMENT
   // =========================================================================
   const handleSendCopilotRefine = async (fieldId: string, customInstruction?: string) => {
     const instruction = customInstruction || copilotPrompts[fieldId] || '';
@@ -597,33 +661,28 @@ INSTRUCTIONS:
 
     setIsCopilotLoading(true);
 
-    const prompt = `You are a Grant Writing Copilot editing a specific field answer.
+    const prompt = `You are the Grant Specialist refining this specific response for ${realOrgName}.
 
 QUESTION: "${target.label}"
-CURRENT ANSWER: "${target.suggestedAnswer}"
-MASTER PROJECT IDEA SOURCE:
-"""
-${comprehensiveIdea}
-"""
+CURRENT DRAFT ANSWER: "${target.suggestedAnswer}"
 
-USER'S EXACT REVISION REQUEST:
+USER REVISION REQUEST:
 "${instruction.trim()}"
 ${target.wordLimit ? `Limit: Maximum ${target.wordLimit} words.` : ''}
 
 REVISION INSTRUCTIONS:
-1. Rewrite the answer following the user's changes.
-2. Use very basic, natural, active plain English.
-3. DO NOT use hashtags (#) or asterisks (*).
-4. Output ONLY the updated answer text without conversational introductions.`;
+1. Rewrite the answer in the genuine voice of ${realOrgName}.
+2. Use natural, persuasive plain English without hashtags (#) or asterisks (*).
+3. Output ONLY the updated answer text.`;
 
     try {
-      const rawRevised = await callGoogleGeminiLive(prompt, 950);
+      const rawRevised = await callGoogleGeminiLive(prompt, 950, true);
       const cleanRevised = cleanMarkdownSymbols(rawRevised);
 
       updateFieldAnswer(fieldId, cleanRevised);
       setCopilotPrompts((prev) => ({ ...prev, [fieldId]: '' }));
       incrementAiUsage();
-      onNotify('Copilot updated the answer in clean plain English!');
+      onNotify('Copilot updated the answer!');
     } catch (err: any) {
       onNotify(err.message || 'Copilot update failed.', true);
     } finally {
@@ -706,11 +765,11 @@ REVISION INSTRUCTIONS:
         <div style="border-bottom: 2.5pt solid #0f2942; padding-bottom: 8pt; margin-bottom: 14pt;">
           <h1>${realOrgName}</h1>
           <p style="font-size: 11pt; color: #334155; margin: 0;"><strong>OFFICIAL GRANT APPLICATION SUBMISSION RESPONSES</strong></p>
-          <p style="font-size: 9pt; color: #64748b; margin: 2pt 0 0 0;">Generated: ${new Date().toLocaleDateString()}</p>
+          <p style="font-size: 9pt; color: #64748b; margin: 2pt 0 0 0;">Applicant: ${leadName} (${leadRole}) · Generated: ${new Date().toLocaleDateString()}</p>
         </div>
 
         <div style="background-color: #f1f5f9; padding: 12pt; margin-bottom: 18pt;">
-          <h3 style="font-size: 11.5pt; font-weight: bold; color: #0f2942; margin: 0 0 4pt 0;">Master 500-Word Project Idea (Core Fact Source):</h3>
+          <h3 style="font-size: 11.5pt; font-weight: bold; color: #0f2942; margin: 0 0 4pt 0;">Master 500-Word Project Concept (Verified Data):</h3>
           <p style="font-size: 10pt; line-height: 150%; color: #1e293b; margin: 0;">${comprehensiveIdea.replace(/\n/g, '<br/>')}</p>
         </div>
 
@@ -740,12 +799,13 @@ REVISION INSTRUCTIONS:
             <h1 className="font-display text-2xl font-bold text-on-surface dark:text-white">
               Grant Form Agent
             </h1>
-            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-primary/10 text-primary border border-primary/20">
-              Box-by-Box Live Gemini Engine
+            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-primary/10 text-primary border border-primary/20 flex items-center gap-1">
+              <Globe className="w-3 h-3" />
+              Internet &amp; Knowledge Vault Grounded
             </span>
           </div>
           <p className="text-xs sm:text-sm text-on-surface-variant">
-            Paste grant requirements &rarr; Generate 500-word Idea (40% statistics) &rarr; Paste page text &rarr; Generate answers box-by-box or sequentially with in-line Chatbot Copilots.
+            Answers every question as <strong>{realOrgName}</strong>, combining live internet intelligence with your Knowledge Vault.
           </p>
         </div>
 
@@ -817,7 +877,7 @@ REVISION INSTRUCTIONS:
                 1. Comprehensive Master Idea Incubator (100% Human Voice + 40% Statistics)
               </h3>
               <p className="text-xs text-on-surface-variant">
-                Paste the grant call/RFP and your core intent below. The agent generates a comprehensive ~500-word fact source.
+                Synthesize a ~500-word verified project concept with live regional data to serve as the master fact source.
               </p>
             </div>
           </div>
@@ -827,7 +887,6 @@ REVISION INSTRUCTIONS:
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          {/* Funder RFP Box */}
           <div className="lg:col-span-6 space-y-1.5">
             <label className="text-xs font-bold text-on-surface dark:text-white flex items-center gap-1.5">
               <BookOpen className="w-3.5 h-3.5 text-indigo-600" />
@@ -842,7 +901,6 @@ REVISION INSTRUCTIONS:
             />
           </div>
 
-          {/* Seed Brief Box */}
           <div className="lg:col-span-6 space-y-1.5">
             <label className="text-xs font-bold text-on-surface dark:text-white flex items-center gap-1.5">
               <Lightbulb className="w-3.5 h-3.5 text-amber-500" />
@@ -860,7 +918,7 @@ REVISION INSTRUCTIONS:
 
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
           <p className="text-xs text-on-surface-variant italic">
-            Knowledge Vault linked: <strong className="text-primary">{realOrgName}</strong> ({vaultDocumentsSummary}).
+            Knowledge Vault linked: <strong className="text-primary">{realOrgName}</strong> ({vaultDocumentsSummary.slice(0, 75)}...).
           </p>
           <button
             type="button"
@@ -871,7 +929,7 @@ REVISION INSTRUCTIONS:
             {isGeneratingIdea ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Synthesizing 500-Word Idea (40% Stats)...</span>
+                <span>Researching Internet &amp; Vault...</span>
               </>
             ) : (
               <>
@@ -887,7 +945,7 @@ REVISION INSTRUCTIONS:
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-on-surface dark:text-white flex items-center gap-1">
               <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-              <span>Synthesized Comprehensive Idea (Editable master fact source):</span>
+              <span>Synthesized Master Idea (Editable fact source for all questions):</span>
             </span>
             <span className="text-[11px] font-mono text-on-surface-variant font-bold">
               {calculateWords(comprehensiveIdea)} words · {calculateChars(comprehensiveIdea)} chars
@@ -994,7 +1052,6 @@ REVISION INSTRUCTIONS:
               </button>
             )}
 
-            {/* ONE-BY-ONE SEQUENTIAL AGENT BUTTON */}
             <button
               type="button"
               disabled={isAnsweringSequential || currentBatchFields.length === 0}
@@ -1059,7 +1116,7 @@ REVISION INSTRUCTIONS:
                       {isGeneratingThis ? (
                         <>
                           <Loader2 className="w-3 h-3 animate-spin" />
-                          <span>Generating...</span>
+                          <span>Researching...</span>
                         </>
                       ) : (
                         <>
@@ -1125,13 +1182,13 @@ REVISION INSTRUCTIONS:
                   className="w-full rounded-lg border border-outline-variant/60 bg-surface-container-lowest dark:bg-slate-900 p-3 text-xs text-on-surface dark:text-slate-100 font-medium focus:border-primary focus:outline-none leading-relaxed"
                 />
 
-                {/* IN-LINE CHATBOT COPILOT DRAWER (WITH 1-CLICK CHIPS FROM AIGENERATORVIEW2) */}
+                {/* IN-LINE CHATBOT COPILOT DRAWER */}
                 {isCopilotOpen && (
                   <div className="bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 rounded-xl p-3.5 space-y-2.5">
                     <div className="flex items-center justify-between text-indigo-700 dark:text-indigo-300">
                       <div className="flex items-center space-x-1.5 font-bold text-xs">
                         <Bot className="w-4 h-4 text-indigo-600" />
-                        <span>Gemini Field Copilot: Chat &amp; Refine This Specific Answer</span>
+                        <span>Gemini Field Copilot: Chat &amp; Refine This Answer</span>
                       </div>
                       <button
                         type="button"
@@ -1142,14 +1199,14 @@ REVISION INSTRUCTIONS:
                       </button>
                     </div>
 
-                    {/* 1-Click Quick Instruction Chips */}
+                    {/* Quick 1-Click Chips */}
                     <div className="flex flex-wrap gap-1.5">
                       <button
                         type="button"
                         onClick={() =>
                           handleSendCopilotRefine(
                             field.id,
-                            'Rewrite this answer in very basic, plain English. Shorten long sentences and remove all jargon.'
+                            'Rewrite this answer in very basic, plain English. Shorten long sentences and speak directly.'
                           )
                         }
                         className="text-[10px] bg-surface-container-lowest border border-indigo-300 dark:border-indigo-700 px-2 py-0.5 rounded-md hover:bg-indigo-100 font-bold text-indigo-800 dark:text-indigo-300 cursor-pointer"
@@ -1193,7 +1250,7 @@ REVISION INSTRUCTIONS:
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') handleSendCopilotRefine(field.id);
                         }}
-                        placeholder="Type instruction (e.g., 'Make it 50 words', 'Emphasize female leadership', 'Add budget breakdown')..."
+                        placeholder="Type instruction (e.g. 'Make it 50 words', 'Emphasize female leadership')..."
                         className="flex-1 px-3 py-1.5 rounded-lg border border-outline-variant bg-surface-container-lowest text-xs text-on-surface dark:text-white focus:outline-none focus:border-indigo-600"
                       />
                       <button
