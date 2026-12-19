@@ -1,7 +1,4 @@
 // src/App.tsx
-import { GrantTrackerView } from './components/GrantTrackerView';
-import { AdminConsoleView } from './components/AdminConsoleView';
-import { ShieldAlert } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
@@ -21,6 +18,8 @@ import { NgoDatabaseView } from './components/NgoDatabaseView';
 import { TeamBillingView } from './components/TeamBillingView';
 import { SettingsView } from './components/SettingsView';
 import { PreFillModal } from './components/PreFillModal';
+import { AdminConsoleView } from './components/AdminConsoleView';
+import { GrantTrackerView } from './components/GrantTrackerView';
 import { AuthProvider } from './context/AuthContext';
 import { LanguageProvider } from './context/LanguageContext';
 import { TenantProvider } from './context/TenantContext';
@@ -276,8 +275,48 @@ export default function App() {
     showToast('Restored multi-tenant SaaS baseline.');
   };
 
+  // Synchronize target grant opportunity across the stepped AI Agent and workspace
   const handleApplyGrant = (grant: GrantOpportunity) => {
     const nextProposal = buildProposalFromGrant(grant, activeWorkspace.ngoProfile);
+
+    // Sync seed narrative, portal link, and guidelines to the stepped agent storage
+    try {
+      const guidelinesDraft = `FUNDER: ${grant.funder}
+FUNDING AMOUNT: Up to $${(Number(grant.amount) || 0).toLocaleString()} USD
+DEADLINE: ${grant.deadline || 'Open'}
+PRIORITY DOMAIN: ${grant.focusArea || 'Community Health & Development'}
+CRITERIA & INSTRUCTIONS:
+${grant.rfpPrompt || 'Adhere strictly to all character/word limits and ground answers in local verified impact.'}`;
+
+      const seedNarrative =
+        nextProposal.executiveSummary ||
+        grant.description ||
+        `Comprehensive implementation for ${grant.title} addressing key community benchmarks. Budget request: $${(Number(grant.amount) || 0).toLocaleString()} USD.`;
+
+      localStorage.setItem('draft_donor_guidelines_agent', guidelinesDraft);
+      localStorage.setItem('draft_project_idea_agent', seedNarrative);
+      localStorage.setItem('draft_form_scrape_url_agent', grant.portalUrl || '');
+
+      // Seamlessly inject funder details into the active wizard session if already initialized
+      const existingWizardRaw = localStorage.getItem('draft_wizard_session_v2');
+      if (existingWizardRaw) {
+        const parsed = JSON.parse(existingWizardRaw);
+        parsed.funderName = grant.funder;
+        parsed.portalUrl = grant.portalUrl || '';
+        if (parsed.steps?.[1]?.fields) {
+          const titleField = parsed.steps[1].fields.find(
+            (f: any) => f.id === 'narrative_title' || f.name === 'projectTitle'
+          );
+          if (titleField && !titleField.suggestedAnswer) {
+            titleField.suggestedAnswer = grant.title;
+          }
+        }
+        localStorage.setItem('draft_wizard_session_v2', JSON.stringify(parsed));
+      }
+    } catch (e) {
+      console.warn('Failed to pre-seed wizard storage:', e);
+    }
+
     updateActiveWorkspace((prev) => ({
       ...prev,
       grantPrompt: grant.rfpPrompt,
@@ -286,7 +325,7 @@ export default function App() {
         {
           id: `msg-init-${Date.now()}`,
           role: 'assistant',
-          content: `Loaded "${grant.title}" (${grant.funder}, $${(Number(grant.amount) || 0).toLocaleString()}). Ask me to refine any section, humanize the voice, or adjust budget allocations.`,
+          content: `Loaded "${grant.title}" (${grant.funder}, $${(Number(grant.amount) || 0).toLocaleString()}). Stepped Wizard and Field Copilots initialized.`,
           timestamp: 'Just now',
         },
       ],
@@ -309,8 +348,9 @@ export default function App() {
         }),
       },
     }));
+
     setActiveRoute('generator');
-    showToast(`Loaded "${grant.title}" into Grant Writer.`);
+    showToast(`Loaded "${grant.title}" into Grant Application Agent.`);
   };
 
   const handleAutoFillGrant = (grant: GrantOpportunity) => {
@@ -523,7 +563,7 @@ export default function App() {
                   </div>
                   <button
                     type="submit"
-                    className="w-full py-2.5 rounded-lg bg-primary-container text-on-primary text-[14px] font-semibold hover:bg-primary transition-colors"
+                    className="w-full py-2.5 rounded-lg bg-primary-container text-on-primary text-[14px] font-semibold hover:bg-primary transition-colors cursor-pointer"
                   >
                     Sign In to Organization Workspace
                   </button>
@@ -541,7 +581,7 @@ export default function App() {
                         onClick={() =>
                           setStore((prev) => ({ ...prev, currentUserId: u.id }))
                         }
-                        className="px-3 py-2 rounded-lg border border-outline-variant dark:border-slate-700 hover:border-primary/50 text-left flex items-center justify-between text-[12px]"
+                        className="px-3 py-2 rounded-lg border border-outline-variant dark:border-slate-700 hover:border-primary/50 text-left flex items-center justify-between text-[12px] cursor-pointer"
                       >
                         <span className="font-semibold text-on-surface dark:text-white">
                           {u.name}
@@ -612,33 +652,9 @@ export default function App() {
                 <AiGeneratorView
                   ngoProfile={activeWorkspace.ngoProfile}
                   orgProfileText={activeWorkspace.orgProfileText}
-                  onChangeOrgProfileText={(val) =>
-                    updateActiveWorkspace((prev) => ({ ...prev, orgProfileText: val }))
-                  }
-                  onResetOrgProfileFromDb={() => {
-                    updateActiveWorkspace((prev) => ({
-                      ...prev,
-                      orgProfileText: prev.ngoProfile.missionNarrative,
-                    }));
-                    showToast('Synced Organization Profile from Knowledge Vault.');
-                  }}
                   grantPrompt={activeWorkspace.grantPrompt}
                   onChangeGrantPrompt={(val) =>
                     updateActiveWorkspace((prev) => ({ ...prev, grantPrompt: val }))
-                  }
-                  formUrl={activeWorkspace.autoFillSession.formUrl}
-                  onChangeFormUrl={(url) =>
-                    updateActiveWorkspace((prev) => ({
-                      ...prev,
-                      autoFillSession: { ...prev.autoFillSession, formUrl: url },
-                    }))
-                  }
-                  autoFillSession={activeWorkspace.autoFillSession}
-                  onUpdateAutoFillSession={(session) =>
-                    updateActiveWorkspace((prev) => ({
-                      ...prev,
-                      autoFillSession: session,
-                    }))
                   }
                   proposal={activeWorkspace.activeProposal}
                   onUpdateProposal={(proposal) =>
@@ -648,15 +664,6 @@ export default function App() {
                     }))
                   }
                   onSaveProposal={handleSaveProposal}
-                  chatMessages={activeWorkspace.chatMessages}
-                  onAddChatMessages={(msgs) =>
-                    updateActiveWorkspace((prev) => ({
-                      ...prev,
-                      chatMessages: [...prev.chatMessages, ...msgs],
-                    }))
-                  }
-                  onOpenPreFillModal={() => setPreFillModalOpen(true)}
-                  onOpenFullAutoFill={() => setActiveRoute('autofill')}
                   settings={activeWorkspace.settings}
                   onNotify={showToast}
                 />
@@ -754,7 +761,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setCreateTenantOpen(false)}
-                    className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container dark:hover:bg-slate-700"
+                    className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container dark:hover:bg-slate-700 cursor-pointer"
                   >
                     <X className="w-5 h-5" />
                   </button>
@@ -828,13 +835,13 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setCreateTenantOpen(false)}
-                      className="px-4 py-2 rounded-lg border border-outline-variant dark:border-slate-700 text-[13px] font-medium text-on-surface dark:text-white"
+                      className="px-4 py-2 rounded-lg border border-outline-variant dark:border-slate-700 text-[13px] font-medium text-on-surface dark:text-white cursor-pointer"
                     >
                       {store.language === 'fr' ? 'Annuler' : 'Cancel'}
                     </button>
                     <button
                       type="submit"
-                      className="px-5 py-2 rounded-lg bg-primary-container text-on-primary text-[13px] font-semibold hover:bg-primary transition-colors"
+                      className="px-5 py-2 rounded-lg bg-primary-container text-on-primary text-[13px] font-semibold hover:bg-primary transition-colors cursor-pointer"
                     >
                       {store.language === 'fr' ? 'Créer l’espace' : 'Create Workspace'}
                     </button>
