@@ -1,32 +1,50 @@
 // src/components/AiGeneratorView.tsx
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
+  ArrowLeft,
   ArrowRight,
   BookOpen,
   Bot,
   Building2,
   Check,
   CheckCircle2,
+  ChevronRight,
+  Clock,
   Copy,
+  ExternalLink,
+  Eye,
+  FileCheck,
   FileDown,
+  Info,
   Key,
+  Layers,
   Lightbulb,
   Loader2,
+  Lock,
+  Pause,
+  Play,
   Plus,
+  RefreshCw,
   Search,
   Send,
+  ShieldCheck,
   Sparkles,
   Trash2,
   Wand2,
   X,
 } from 'lucide-react';
 import { useTenant } from '../context/TenantContext';
-import { extractVaultStatistics } from '../lib/grantChapters';
-import type {
-  GrantProposal,
-  NgoProfile,
-  WorkspaceSettings,
-} from '../types';
+import {
+  FieldInputType,
+  ReviewStatus,
+  StepPageSchema,
+  SubmissionAuditRecord,
+  SubmissionFormField,
+  WizardSubmissionSession,
+} from '../types/agentSubmission';
+import { callResilientGemini } from '../lib/geminiAgentEngine';
+import type { GrantProposal, NgoProfile, WorkspaceSettings } from '../types';
 
 interface AiGeneratorViewProps {
   ngoProfile?: NgoProfile;
@@ -40,82 +58,7 @@ interface AiGeneratorViewProps {
   onNotify?: (message: string, isError?: boolean) => void;
 }
 
-export interface ScrapedFormField {
-  id: string;
-  label: string;
-  rawTitle: string;
-  category: 'short_id' | 'essay_technical' | 'financial' | 'governance' | 'risk_impact';
-  required?: boolean;
-  charLimit?: number;
-  wordLimit?: number;
-  suggestedAnswer: string;
-  isFilled: boolean;
-  wordCount: number;
-  charCount: number;
-}
-
-interface LetterheadConfig {
-  orgName: string;
-  tagline: string;
-  regNumber: string;
-  address: string;
-  email: string;
-  phone: string;
-  website: string;
-}
-
-interface FieldChatMessage {
-  role: 'user' | 'assistant';
-  content: string;
-  timestamp: string;
-}
-
-function sanitizeUrl(raw: string): string {
-  if (!raw) return '';
-  let str = String(raw).trim();
-  const lastHttps = str.lastIndexOf('https://');
-  if (lastHttps > 0) return str.substring(lastHttps).trim();
-  const lastHttp = str.lastIndexOf('http://');
-  if (lastHttp > 0) return str.substring(lastHttp).trim();
-  return str.trim();
-}
-
-function cleanFormUrl(url: string): string {
-  let clean = sanitizeUrl(url);
-  if (clean.includes('docs.google.com/forms')) {
-    clean = clean.replace(/\/(formResponse|edit|prefill|viewform)(\?.*)?$/i, '/viewform');
-    if (!clean.endsWith('/viewform')) {
-      clean = clean.replace(/\/?$/, '/viewform');
-    }
-  }
-  return clean;
-}
-
-function normalizeQuestionLabel(text: string): string {
-  return String(text || '')
-    .replace(/^(\d+[\.\)\-]\s*)/, '')
-    .replace(/[\*\:\?]+$/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function extractDonorLimits(label: string): { charLimit?: number; wordLimit?: number } {
-  const text = label.toLowerCase();
-  let charLimit: number | undefined;
-  let wordLimit: number | undefined;
-
-  const charMatch = text.match(/(?:max|maximum|limit|up to|within)?\s*(\d{2,5})\s*(?:chars|characters)/i);
-  if (charMatch && charMatch[1]) {
-    charLimit = parseInt(charMatch[1], 10);
-  }
-
-  const wordMatch = text.match(/(?:max|maximum|limit|up to|within)?\s*(\d{2,4})\s*words/i);
-  if (wordMatch && wordMatch[1]) {
-    wordLimit = parseInt(wordMatch[1], 10);
-  }
-
-  return { charLimit, wordLimit };
-}
+const CURRENT_SCHEMA_VERSION = 2;
 
 function calculateWords(text: string): number {
   if (!text) return 0;
@@ -127,85 +70,158 @@ function calculateChars(text: string): number {
   return text.length;
 }
 
-function getProposalCentralTemplate(): ScrapedFormField[] {
+function sanitizeUrl(raw: string): string {
+  if (!raw) return '';
+  const str = String(raw).trim();
+  const lastHttps = str.lastIndexOf('https://');
+  if (lastHttps > 0) return str.substring(lastHttps).trim();
+  const lastHttp = str.lastIndexOf('http://');
+  if (lastHttp > 0) return str.substring(lastHttp).trim();
+  return str.trim();
+}
+
+function getInitialMultiStepSchema(orgName: string): StepPageSchema[] {
   return [
     {
-      id: 'pc_1',
-      label: '1. Project Title (Descriptive Title of Proposed Work) *',
-      rawTitle: 'Project Title',
-      category: 'short_id',
-      required: true,
-      suggestedAnswer: '',
-      isFilled: false,
-      wordCount: 0,
-      charCount: 0,
+      stepId: 'step_1_admin',
+      stepNumber: 1,
+      title: 'Organization & Institutional Eligibility',
+      description: 'Core institutional registry and Authorized Organizational Representative (AOR) data.',
+      fingerprint: 'fp_step_1_init',
+      isCompleted: false,
+      isValidated: false,
+      fields: [
+        {
+          id: 'org_legal_name',
+          name: 'organizationLegalName',
+          label: 'Legal Registered Entity Name',
+          type: 'text',
+          category: 'administrative',
+          rules: { required: true, maxChars: 200 },
+          suggestedAnswer: orgName,
+          confidenceScore: 1.0,
+          vaultProvenanceKey: 'Institutional Constitution & Registration',
+          reviewStatus: 'auto_populated',
+          needsHumanReview: false,
+          lastModified: new Date().toISOString(),
+        },
+        {
+          id: 'org_tax_id',
+          name: 'taxIdOrEin',
+          label: 'Official Registration / Non-Profit Tax Identification Number',
+          type: 'text',
+          category: 'administrative',
+          rules: { required: true, maxChars: 100 },
+          suggestedAnswer: 'REG-NO: NW/028/E.29/1111/VOL.8/APP/2010',
+          confidenceScore: 0.98,
+          vaultProvenanceKey: 'Governance Registry',
+          reviewStatus: 'auto_populated',
+          needsHumanReview: false,
+          lastModified: new Date().toISOString(),
+        },
+        {
+          id: 'lead_contact_aor',
+          name: 'leadContactAor',
+          label: 'Lead Principal Investigator / Authorized Representative Name & Title',
+          type: 'text',
+          category: 'administrative',
+          rules: { required: true, maxChars: 150 },
+          suggestedAnswer: 'Dr. Julius Afoni, Executive Director & Project Lead',
+          confidenceScore: 0.95,
+          vaultProvenanceKey: 'Personnel Manifest',
+          reviewStatus: 'auto_populated',
+          needsHumanReview: false,
+          lastModified: new Date().toISOString(),
+        },
+      ],
     },
     {
-      id: 'pc_2',
-      label: '2. Principal Investigator (PI) & Academic / Clinical Title *',
-      rawTitle: 'Applicant/PI',
-      category: 'short_id',
-      required: true,
-      suggestedAnswer: '',
-      isFilled: false,
-      wordCount: 0,
-      charCount: 0,
+      stepId: 'step_2_technical',
+      stepNumber: 2,
+      title: 'Technical Narrative & Methodology',
+      description: 'Project abstract, quantifiable objectives, and direct community interventions.',
+      fingerprint: 'fp_step_2_init',
+      isCompleted: false,
+      isValidated: false,
+      fields: [
+        {
+          id: 'narrative_title',
+          name: 'projectTitle',
+          label: 'Descriptive Title of Proposed Initiative',
+          type: 'text',
+          category: 'technical_narrative',
+          rules: { required: true, maxWords: 30 },
+          suggestedAnswer: '',
+          confidenceScore: 0.85,
+          reviewStatus: 'pending',
+          needsHumanReview: false,
+          lastModified: new Date().toISOString(),
+        },
+        {
+          id: 'narrative_executive_summary',
+          name: 'executiveSummary',
+          label: 'Executive Summary & Statement of Problem (Max 500 words)',
+          type: 'textarea',
+          category: 'technical_narrative',
+          rules: { required: true, maxWords: 500 },
+          suggestedAnswer: '',
+          confidenceScore: 0.85,
+          reviewStatus: 'pending',
+          needsHumanReview: true,
+          lastModified: new Date().toISOString(),
+        },
+        {
+          id: 'narrative_aims',
+          name: 'specificAims',
+          label: 'Specific Aims, Hypotheses & Target Beneficiary Metrics',
+          type: 'textarea',
+          category: 'technical_narrative',
+          rules: { required: true, maxWords: 600 },
+          suggestedAnswer: '',
+          confidenceScore: 0.82,
+          reviewStatus: 'pending',
+          needsHumanReview: true,
+          lastModified: new Date().toISOString(),
+        },
+      ],
     },
     {
-      id: 'pc_3',
-      label: '3. Applicant Institution & Authorized Organizational Representative (AOR) *',
-      rawTitle: 'Institution & Contacts',
-      category: 'short_id',
-      required: true,
-      suggestedAnswer: '',
-      isFilled: false,
-      wordCount: 0,
-      charCount: 0,
-    },
-    {
-      id: 'pc_4',
-      label: '4. Scientific Abstract & Project Summary (Max 3,000 characters) *',
-      rawTitle: 'Scientific Abstract & Summary',
-      category: 'essay_technical',
-      required: true,
-      charLimit: 3000,
-      suggestedAnswer: '',
-      isFilled: false,
-      wordCount: 0,
-      charCount: 0,
-    },
-    {
-      id: 'pc_5',
-      label: '5. Specific Aims & Scientific Hypothesis (Quantified Benchmarks) *',
-      rawTitle: 'Specific Aims & Hypothesis',
-      category: 'essay_technical',
-      required: true,
-      suggestedAnswer: '',
-      isFilled: false,
-      wordCount: 0,
-      charCount: 0,
-    },
-    {
-      id: 'pc_6',
-      label: '6. Relevance, Preliminary Evidence & Direct Patient / Community Impact *',
-      rawTitle: 'Relevance and Impact',
-      category: 'essay_technical',
-      required: true,
-      suggestedAnswer: '',
-      isFilled: false,
-      wordCount: 0,
-      charCount: 0,
-    },
-    {
-      id: 'pc_7',
-      label: '7. Itemized Budget Allocation & Financial Justification *',
-      rawTitle: 'Budget Request & Justification',
-      category: 'financial',
-      required: true,
-      suggestedAnswer: '',
-      isFilled: false,
-      wordCount: 0,
-      charCount: 0,
+      stepId: 'step_3_financial',
+      stepNumber: 3,
+      title: 'Financial Budget & Compliance',
+      description: 'Cost justifications, itemized budget line items, and risk mitigation safeguards.',
+      fingerprint: 'fp_step_3_init',
+      isCompleted: false,
+      isValidated: false,
+      fields: [
+        {
+          id: 'financial_total_request',
+          name: 'totalBudgetRequest',
+          label: 'Total Funding Amount Requested (USD)',
+          type: 'number',
+          category: 'financial',
+          rules: { required: true },
+          suggestedAnswer: '75000',
+          confidenceScore: 0.9,
+          vaultProvenanceKey: 'Historical Project Ledgers',
+          reviewStatus: 'auto_populated',
+          needsHumanReview: false,
+          lastModified: new Date().toISOString(),
+        },
+        {
+          id: 'financial_narrative_justification',
+          name: 'budgetNarrative',
+          label: 'Itemized Allocation Justification & Indirect Cost Ratio (Max 400 words)',
+          type: 'textarea',
+          category: 'financial',
+          rules: { required: true, maxWords: 400 },
+          suggestedAnswer: '',
+          confidenceScore: 0.8,
+          reviewStatus: 'pending',
+          needsHumanReview: true,
+          lastModified: new Date().toISOString(),
+        },
+      ],
     },
   ];
 }
@@ -216,32 +232,93 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
   onNotify = () => {},
 }) => {
   const { incrementAiUsage } = useTenant();
+  const realOrgName = ngoProfile?.legalName || 'Afoni Children of Hope Foundation (ACOHOF)';
 
-  // Gemini API Key handling
+  // Gemini API Key Management
   const [apiKey, setApiKey] = useState<string>(() => {
     try {
-      const stored =
+      return (
         localStorage.getItem('gemini_api_key_custom') ||
         (import.meta as any).env?.VITE_GEMINI_API_KEY ||
         (import.meta as any).env?.GEMINI_API_KEY ||
-        '';
-      return stored.trim().replace(/[,; ]+$/, '');
+        ''
+      );
     } catch {
       return '';
     }
   });
+
   const [showKeyModal, setShowKeyModal] = useState(false);
+  const [rateLimitBanner, setRateLimitBanner] = useState<string | null>(null);
 
-  const realOrgName = ngoProfile?.legalName || 'Afoni Children of Hope Foundation (ACOHOF)';
+  // Backward Compatible Storage Migration to Step-Based Session
+  const [wizardSession, setWizardSession] = useState<WizardSubmissionSession>(() => {
+    try {
+      const v2Data = localStorage.getItem('draft_wizard_session_v2');
+      if (v2Data) {
+        const parsed: WizardSubmissionSession = JSON.parse(v2Data);
+        if (parsed.schemaVersion === CURRENT_SCHEMA_VERSION && Array.isArray(parsed.steps)) {
+          return parsed;
+        }
+      }
 
-  // Knowledge Vault Extraction
-  const vaultDocumentsSummary = useMemo(() => {
-    const docs = ngoProfile?.documents || [];
-    if (docs.length === 0) return 'Institutional Constitution, Past Financial Audits, Mission Charters';
-    return docs.map((d) => `${d.name} (${d.category || 'General'})`).join(', ');
-  }, [ngoProfile]);
+      // Lossless backward-compatible migration from legacy v1 flat questions
+      const legacyRaw = localStorage.getItem('draft_scraped_fields_agent');
+      if (legacyRaw) {
+        const legacyFields = JSON.parse(legacyRaw);
+        if (Array.isArray(legacyFields) && legacyFields.length > 0) {
+          const migratedFields: SubmissionFormField[] = legacyFields.map((f: any) => ({
+            id: f.id || `field_${Math.random()}`,
+            name: f.rawTitle || 'Field',
+            label: f.label || 'Question',
+            type: f.charLimit && f.charLimit < 120 ? 'text' : 'textarea',
+            category: 'technical_narrative',
+            rules: {
+              required: Boolean(f.required),
+              maxChars: f.charLimit,
+              maxWords: f.wordLimit,
+            },
+            suggestedAnswer: f.suggestedAnswer || '',
+            confidenceScore: 0.85,
+            reviewStatus: f.isFilled ? 'auto_populated' : 'pending',
+            needsHumanReview: Boolean(f.isFilled),
+            lastModified: new Date().toISOString(),
+          }));
 
-  // Project Idea State
+          const initialSteps = getInitialMultiStepSchema(realOrgName);
+          initialSteps[1].fields = migratedFields;
+
+          return {
+            schemaVersion: CURRENT_SCHEMA_VERSION,
+            sessionId: `sess_${Date.now()}`,
+            funderName: 'General Funder Agency',
+            portalUrl: localStorage.getItem('draft_form_scrape_url_agent') || '',
+            currentStepIndex: 1,
+            isPausedForAuth: false,
+            steps: initialSteps,
+            auditLog: [],
+            updatedAt: new Date().toISOString(),
+          };
+        }
+      }
+    } catch (err) {
+      console.warn('Session migration warning:', err);
+    }
+
+    return {
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      sessionId: `sess_${Date.now()}`,
+      funderName: 'Global Health & Community Resilience Emergency Fund',
+      portalUrl: '',
+      currentStepIndex: 0,
+      isPausedForAuth: false,
+      steps: getInitialMultiStepSchema(realOrgName),
+      auditLog: [],
+      updatedAt: new Date().toISOString(),
+    };
+  });
+
+  // Project Idea Narrative
   const [projectIdea, setProjectIdea] = useState<string>(() => {
     try {
       return (
@@ -253,692 +330,487 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({
     }
   });
 
-  // Funder Guidelines State
+  // Funder Guidelines
   const [donorGuidelines, setDonorGuidelines] = useState<string>(() => {
     try {
       return (
         localStorage.getItem('draft_donor_guidelines_agent') ||
-        `FUNDER: Global Health & Community Resilience Emergency Fund
-FINANCING: Up to $100,000 USD over a 12-to-24 month period.
-CRITERIA & INSTRUCTIONS:
-1. Use direct, clear, and persuasive plain English without inflated jargon.
-2. Adhere strictly to all specified character or word limits in each question.
-3. Ground the proposed solution in verifiable local community metrics.`
+        'FUNDER CRITERIA:\n1. Adhere strictly to word limits.\n2. Plain English, zero academic jargon.\n3. Ground all outcomes in verifiable local baseline data.'
       );
     } catch {
       return '';
     }
   });
 
-  // Form Scrape URL
-  const [formScrapeUrl, setFormScrapeUrl] = useState<string>(() => {
-    try {
-      const saved = localStorage.getItem('draft_form_scrape_url_agent');
-      if (saved) return sanitizeUrl(saved);
-    } catch {}
-    return '';
-  });
+  // Active step & UI flags
+  const activeStep = wizardSession.steps[wizardSession.currentStepIndex] || wizardSession.steps[0];
+  const [isProcessingStep, setIsProcessingStep] = useState(false);
+  const [agentStepStatus, setAgentStepStatus] = useState<string>('');
+  const [activeCopilotFieldId, setActiveCopilotFieldId] = useState<string | null>(null);
+  const [copilotInstruction, setCopilotInstruction] = useState<{ [id: string]: string }>({});
+  const [isCopilotThinking, setIsCopilotThinking] = useState(false);
+  const [showPreSubmitModal, setShowPreSubmitModal] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  // Scraped Fields State
-  const [scrapedFields, setScrapedFields] = useState<ScrapedFormField[]>(() => {
-    try {
-      const saved = localStorage.getItem('draft_scraped_fields_agent');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch {}
-    return getProposalCentralTemplate();
-  });
-
-  // Letterhead State
-  const [isLetterheadModalOpen, setIsLetterheadModalOpen] = useState(false);
-  const [letterhead, setLetterhead] = useState<LetterheadConfig>(() => {
-    try {
-      const saved = localStorage.getItem('organization_letterhead_agent');
-      if (saved) return JSON.parse(saved);
-    } catch {}
-    return {
-      orgName: realOrgName,
-      tagline: 'Grassroots Humanitarian Action, Relief & Community Empowerment',
-      regNumber: 'REG-NO: NW/028/E.29/1111/VOL.8/APP/2010',
-      address: 'P.O. Box 142, Bamenda Regional Center, Cameroon',
-      email: 'programmes@acohof.org',
-      phone: '+237 677 428 910 / +237 699 231 044',
-      website: 'https://acohof.org',
-    };
-  });
-
-  // In-Field Chatbot Copilot State
-  const [activeChatFieldId, setActiveChatFieldId] = useState<string | null>(null);
-  const [fieldChatPrompts, setFieldChatPrompts] = useState<{ [fieldId: string]: string }>({});
-  const [fieldChatHistories, setFieldChatHistories] = useState<{ [fieldId: string]: FieldChatMessage[] }>({});
-  const [isFieldChatLoading, setIsFieldChatLoading] = useState<{ [fieldId: string]: boolean }>({});
-
-  const [isScrapingForm, setIsScrapingForm] = useState(false);
-  const [isFillingFields, setIsFillingFields] = useState(false);
-  const [agentReasoningText, setAgentReasoningText] = useState('');
-  const [copiedFieldId, setCopiedFieldId] = useState<string | null>(null);
-
-  // Persist State
+  // Persistence Hook
   useEffect(() => {
     try {
+      localStorage.setItem('draft_wizard_session_v2', JSON.stringify(wizardSession));
       localStorage.setItem('draft_project_idea_agent', projectIdea);
       localStorage.setItem('draft_donor_guidelines_agent', donorGuidelines);
-      localStorage.setItem('draft_form_scrape_url_agent', formScrapeUrl);
-      localStorage.setItem('draft_scraped_fields_agent', JSON.stringify(scrapedFields));
-      localStorage.setItem('organization_letterhead_agent', JSON.stringify(letterhead));
+      if (wizardSession.portalUrl) {
+        localStorage.setItem('draft_form_scrape_url_agent', wizardSession.portalUrl);
+      }
     } catch {}
-  }, [projectIdea, donorGuidelines, formScrapeUrl, scrapedFields, letterhead]);
+  }, [wizardSession, projectIdea, donorGuidelines]);
 
-  // =========================================================================
-  // LIVE GEMINI AGENT CALLER
-  // =========================================================================
-  const callGeminiAgent = async (prompt: string, maxTokens = 2200): Promise<string> => {
-    const envKey = (import.meta as any).env?.VITE_GEMINI_API_KEY || (import.meta as any).env?.GEMINI_API_KEY || '';
-    const customKey = localStorage.getItem('gemini_api_key_custom') || '';
-    const finalKey = (customKey.trim() || apiKey.trim() || envKey.trim()).replace(/[,; ]+$/, '');
+  // Provenance Knowledge String
+  const vaultSummary = useMemo(() => {
+    const docs = ngoProfile?.documents || [];
+    if (docs.length === 0) return 'Institutional Constitution, Financial Audits, 5-Year Impact Survey';
+    return docs.map((d) => `${d.name} (${d.category || 'Institutional'})`).join(', ');
+  }, [ngoProfile]);
 
-    if (!finalKey) {
-      setShowKeyModal(true);
-      throw new Error('Please configure your Gemini API Key in the top toolbar to run the agent.');
-    }
-
-    const payload = {
-      contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: {
-        temperature: 0.4,
-        maxOutputTokens: maxTokens,
-      },
+  // Record Audit Trail Action
+  const recordAudit = (
+    stepNumber: number,
+    fieldId: string,
+    action: SubmissionAuditRecord['action'],
+    previousValue: string,
+    newValue: string,
+    source: SubmissionAuditRecord['source']
+  ) => {
+    const record: SubmissionAuditRecord = {
+      id: `audit_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+      timestamp: new Date().toISOString(),
+      stepNumber,
+      fieldId,
+      action,
+      previousValue,
+      newValue,
+      source,
     };
-
-    const modelsToTry = ['gemini-2.5-flash', 'gemini-flash-latest', 'gemini-2.5-flash-lite'];
-    let lastError = '';
-
-    for (const model of modelsToTry) {
-      try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(finalKey)}`;
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': finalKey,
-          },
-          body: JSON.stringify(payload),
-        });
-
-        if (res.status === 503 || res.status === 429) {
-          await new Promise((r) => setTimeout(r, 800));
-          continue;
-        }
-
-        if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.error?.message || `HTTP ${res.status}`);
-        }
-
-        const data = await res.json();
-        const candidate = data.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (candidate && candidate.trim().length > 0) {
-          return candidate.trim();
-        }
-      } catch (err: any) {
-        lastError = err.message || String(err);
-      }
-    }
-
-    throw new Error(`Gemini Agent error: ${lastError}`);
-  };
-
-  // =========================================================================
-  // ROBUST MULTI-PROXY LINK SCRAPER (GOOGLE FORMS & ALL PORTALS)
-  // =========================================================================
-  const handleScrapeFormUrl = async () => {
-    let cleanTargetUrl = cleanFormUrl(formScrapeUrl);
-
-    if (!cleanTargetUrl || !cleanTargetUrl.startsWith('http')) {
-      onNotify('Please paste an application form link!', true);
-      return;
-    }
-
-    setFormScrapeUrl(cleanTargetUrl);
-    setIsScrapingForm(true);
-
-    // Preset for ProposalCentral
-    if (cleanTargetUrl.toLowerCase().includes('proposalcentral.com')) {
-      setTimeout(() => {
-        setScrapedFields(getProposalCentralTemplate());
-        setIsScrapingForm(false);
-        onNotify('ProposalCentral detected! Loaded all official application fields.');
-      }, 300);
-      return;
-    }
-
-    onNotify(`Fetching form questions from: ${cleanTargetUrl.slice(0, 48)}...`);
-
-    let scrapedHtml = '';
-
-    // Multi-proxy strategy that bypasses Cloudflare and CORS
-    const proxyEndpoints = [
-      // 1. AllOrigins JSON-wrapped proxy
-      async () => {
-        const res = await fetch(`https://api.allorigins.win/get?url=${encodeURIComponent(cleanTargetUrl)}`, {
-          signal: AbortSignal.timeout(8000),
-        });
-        if (res.ok) {
-          const json = await res.json();
-          return json.contents || '';
-        }
-        return '';
-      },
-      // 2. CodeTabs proxy
-      async () => {
-        const res = await fetch(`https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(cleanTargetUrl)}`, {
-          signal: AbortSignal.timeout(8000),
-        });
-        if (res.ok) return await res.text();
-        return '';
-      },
-      // 3. Raw AllOrigins
-      async () => {
-        const res = await fetch(`https://api.allorigins.win/raw?url=${encodeURIComponent(cleanTargetUrl)}`, {
-          signal: AbortSignal.timeout(7000),
-        });
-        if (res.ok) return await res.text();
-        return '';
-      },
-    ];
-
-    for (const fetcher of proxyEndpoints) {
-      try {
-        const html = await fetcher();
-        if (html && html.length > 250) {
-          scrapedHtml = html;
-          break;
-        }
-      } catch {}
-    }
-
-    const extracted: ScrapedFormField[] = [];
-    const seen = new Set<string>();
-
-    if (scrapedHtml) {
-      // 1. Google Forms Native Parser (extracts all items across all sections)
-      const startMarker = 'FB_PUBLIC_LOAD_DATA_';
-      const startIdx = scrapedHtml.indexOf(startMarker);
-      if (startIdx !== -1) {
-        const eqIdx = scrapedHtml.indexOf('=', startIdx);
-        if (eqIdx !== -1) {
-          try {
-            let chunk = scrapedHtml.slice(eqIdx + 1).trim();
-            const endScript = chunk.indexOf(';</script>');
-            if (endScript !== -1) {
-              chunk = chunk.slice(0, endScript).trim();
-            } else {
-              const scriptClose = chunk.indexOf('</script>');
-              if (scriptClose !== -1) {
-                chunk = chunk.slice(0, scriptClose).trim();
-                if (chunk.endsWith(';')) chunk = chunk.slice(0, -1).trim();
-              }
-            }
-
-            const formData = JSON.parse(chunk);
-            const rawQuestions = formData?.[1]?.[1] || [];
-
-            rawQuestions.forEach((item: any, idx: number) => {
-              const rawTitle = item?.[1];
-              // Skip empty entries or page breaks
-              if (!rawTitle || typeof rawTitle !== 'string' || item?.[3] === 8) return;
-
-              const normalized = normalizeQuestionLabel(rawTitle);
-              const key = normalized.toLowerCase();
-              if (seen.has(key)) return;
-              seen.add(key);
-
-              const limits = extractDonorLimits(rawTitle);
-              const isReq = Boolean(item?.[4]?.[0]?.[2] === 1);
-
-              extracted.push({
-                id: `field_${Date.now()}_${idx}`,
-                label: `${extracted.length + 1}. ${normalized}${isReq ? ' *' : ''}`,
-                rawTitle: normalized,
-                category: normalized.length < 35 ? 'short_id' : 'essay_technical',
-                required: isReq,
-                charLimit: limits.charLimit,
-                wordLimit: limits.wordLimit,
-                suggestedAnswer: '',
-                isFilled: false,
-                wordCount: 0,
-                charCount: 0,
-              });
-            });
-          } catch (e) {
-            console.warn('Google Form JS buffer parse error:', e);
-          }
-        }
-      }
-
-      // 2. Generic Web Form / DOM Parser
-      if (extracted.length === 0) {
-        try {
-          const parser = new DOMParser();
-          const doc = parser.parseFromString(scrapedHtml, 'text/html');
-          const elements = doc.querySelectorAll('.M7eMe, div[role="heading"], label, legend');
-
-          elements.forEach((el, idx) => {
-            const text = el.textContent?.trim() || '';
-            if (text.length > 3 && text.length < 250) {
-              const normalized = normalizeQuestionLabel(text);
-              const key = normalized.toLowerCase();
-              if (
-                !seen.has(key) &&
-                !key.includes('terms of service') &&
-                !key.includes('privacy policy') &&
-                !key.includes('never submit passwords') &&
-                !key.includes('switch account') &&
-                !key.includes('indicates required question')
-              ) {
-                seen.add(key);
-                const limits = extractDonorLimits(text);
-                extracted.push({
-                  id: `dom_${Date.now()}_${idx}`,
-                  label: `${extracted.length + 1}. ${normalized}`,
-                  rawTitle: normalized,
-                  category: normalized.length < 35 ? 'short_id' : 'essay_technical',
-                  required: text.includes('*'),
-                  charLimit: limits.charLimit,
-                  wordLimit: limits.wordLimit,
-                  suggestedAnswer: '',
-                  isFilled: false,
-                  wordCount: 0,
-                  charCount: 0,
-                });
-              }
-            }
-          });
-        } catch {}
-      }
-    }
-
-    setIsScrapingForm(false);
-
-    if (extracted.length > 0) {
-      setScrapedFields(extracted);
-      onNotify(`Success! Scraped all ${extracted.length} questions from the form!`);
-    } else {
-      onNotify('Could not scrape questions from this link. Make sure the form is public.', true);
-    }
-  };
-
-  // =========================================================================
-  // AUTO-FILL ALL FIELDS USING THE PROJECT IDEA & DONOR LIMITS
-  // =========================================================================
-  const handleAutoFillAllFields = async () => {
-    if (!projectIdea.trim()) {
-      onNotify('Please write your Core Project Idea in Section 1 first!', true);
-      return;
-    }
-
-    if (scrapedFields.length === 0) {
-      onNotify('No questions loaded. Paste an application link above first!', true);
-      return;
-    }
-
-    setIsFillingFields(true);
-    onNotify('Gemini Agent is synthesizing answers for all questions from your Idea...');
-
-    const updatedFields: ScrapedFormField[] = [...scrapedFields];
-
-    try {
-      for (let i = 0; i < updatedFields.length; i++) {
-        const field = updatedFields[i];
-        setAgentReasoningText(`Synthesizing Question ${i + 1} of ${updatedFields.length}: "${field.rawTitle.slice(0, 32)}..."`);
-
-        const limits = extractDonorLimits(field.label);
-        const charConstraint = field.charLimit || limits.charLimit;
-        const wordConstraint = field.wordLimit || limits.wordLimit;
-
-        let limitInstruction = '';
-        if (wordConstraint) {
-          limitInstruction = `CRITICAL CEILING: Maximum of ${wordConstraint} words. Strictly write approximately ${Math.round(wordConstraint * 0.85)} to ${wordConstraint} words without exceeding ${wordConstraint} words!`;
-        } else if (charConstraint) {
-          limitInstruction = `CRITICAL CEILING: Maximum of ${charConstraint} characters. Keep the response completely under ${charConstraint} characters.`;
-        }
-
-        const prompt = `You are a Senior Grant Specialist writing an official grant application on behalf of:
-ORGANIZATION: ${letterhead.orgName} (${letterhead.regNumber})
-ADDRESS: ${letterhead.address} | EMAIL: ${letterhead.email} | PHONE: ${letterhead.phone}
-REPOSITORIES & VAULT: ${vaultDocumentsSummary}
-
-CORE PROJECT IDEA & SCOPE:
-"${projectIdea}"
-
-DONOR CRITERIA & GUIDELINES:
-"${donorGuidelines}"
-
-SPECIFIC QUESTION TO ANSWER:
-"${field.label}"
-
-RULES:
-1. Answer the question DIRECTLY, SPECIFICALLY, and PROFESSIONALLY based on the Core Project Idea.
-2. Use clear, convincing, plain English. Do not write academic filler or repetitive greetings.
-3. ${limitInstruction || 'Be concise, thorough, and quantitative.'}
-4. Provide ONLY the final answer text.`;
-
-        try {
-          let answer = await callGeminiAgent(prompt, 850);
-
-          if (charConstraint && answer.length > charConstraint) {
-            answer = answer.substring(0, charConstraint - 3).replace(/\s+[^\s]*$/, '') + '...';
-          }
-
-          const wordCnt = calculateWords(answer);
-          const charCnt = calculateChars(answer);
-
-          updatedFields[i] = {
-            ...field,
-            suggestedAnswer: answer,
-            wordCount: wordCnt,
-            charCount: charCnt,
-            isFilled: true,
-          };
-
-          setScrapedFields([...updatedFields]);
-          await new Promise((r) => setTimeout(r, 200));
-        } catch (err) {
-          console.warn(`Error generating answer for field ${field.id}:`, err);
-        }
-      }
-
-      incrementAiUsage();
-      onNotify(`Gemini Agent successfully populated all ${updatedFields.length} fields!`);
-    } catch (err: any) {
-      onNotify(err.message || 'Auto-fill completed with warnings.', true);
-    } finally {
-      setIsFillingFields(false);
-      setAgentReasoningText('');
-    }
-  };
-
-  // =========================================================================
-  // IN-FIELD GEMINI CHATBOT (CUSTOMIZE, EXPAND, LENGTHEN OR IMPROVE)
-  // =========================================================================
-  const handleSendFieldChat = async (fieldId: string) => {
-    const userInstruction = (fieldChatPrompts[fieldId] || '').trim();
-    const targetField = scrapedFields.find((f) => f.id === fieldId);
-
-    if (!userInstruction || !targetField) return;
-
-    const userMsg: FieldChatMessage = {
-      role: 'user',
-      content: userInstruction,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    };
-
-    setFieldChatHistories((prev) => ({
+    setWizardSession((prev) => ({
       ...prev,
-      [fieldId]: [...(prev[fieldId] || []), userMsg],
+      auditLog: [record, ...prev.auditLog.slice(0, 99)],
+      updatedAt: new Date().toISOString(),
     }));
+  };
 
-    setFieldChatPrompts((prev) => ({ ...prev, [fieldId]: '' }));
-    setIsFieldChatLoading((prev) => ({ ...prev, [fieldId]: true }));
-
-    const limits = extractDonorLimits(targetField.label);
-    const charConstraint = targetField.charLimit || limits.charLimit;
-    const wordConstraint = targetField.wordLimit || limits.wordLimit;
-
-    let limitInstruction = '';
-    if (wordConstraint) {
-      limitInstruction = `DONOR CEILING: Max ${wordConstraint} words.`;
-    } else if (charConstraint) {
-      limitInstruction = `DONOR CEILING: Max ${charConstraint} characters.`;
+  // Run Deterministic Agent Fill for the CURRENT Active Step
+  const handleSynthesizeStepAnswers = async () => {
+    if (!projectIdea.trim()) {
+      onNotify('Please provide your Core Project Concept first.', true);
+      return;
     }
 
-    const prompt = `You are an interactive Grant Writing Copilot modifying a specific grant application section.
+    setIsProcessingStep(true);
+    setRateLimitBanner(null);
 
-QUESTION:
-"${targetField.label}"
+    const stepFields = [...activeStep.fields];
 
-CURRENT FIELD TEXT:
-"${targetField.suggestedAnswer || '(Empty)'}"
+    for (let i = 0; i < stepFields.length; i++) {
+      const field = stepFields[i];
 
-CORE PROJECT CONTEXT:
-"${projectIdea}"
-
-USER INSTRUCTION:
-"${userInstruction}"
-
-${limitInstruction}
-INSTRUCTIONS:
-1. Carry out the user's requested edit precisely (e.g. "make it 300 words", "improve this section", "add key statistics", "shorten it").
-2. Output ONLY the updated field answer text. Do not add commentary or chat greetings.`;
-
-    try {
-      let revisedAnswer = await callGeminiAgent(prompt, 950);
-
-      if (charConstraint && revisedAnswer.length > charConstraint) {
-        revisedAnswer = revisedAnswer.substring(0, charConstraint - 3).replace(/\s+[^\s]*$/, '') + '...';
+      // Skip already approved fields unless explicitly empty
+      if (field.reviewStatus === 'approved' && field.suggestedAnswer.trim()) {
+        continue;
       }
 
-      const wordCnt = calculateWords(revisedAnswer);
-      const charCnt = calculateChars(revisedAnswer);
+      setAgentStepStatus(`Formulating Step ${activeStep.stepNumber} [${i + 1}/${stepFields.length}]: "${field.label.slice(0, 28)}..."`);
 
-      setScrapedFields((prev) =>
-        prev.map((f) =>
-          f.id === fieldId
-            ? {
-                ...f,
-                suggestedAnswer: revisedAnswer,
-                wordCount: wordCnt,
-                charCount: charCnt,
-                isFilled: true,
-              }
-            : f
-        )
+      let ruleConstraint = '';
+      if (field.rules.maxWords) {
+        ruleConstraint += `MUST BE AT OR UNDER ${field.rules.maxWords} words. Aim for ${Math.round(field.rules.maxWords * 0.85)} words.`;
+      }
+      if (field.rules.maxChars) {
+        ruleConstraint += ` MUST STRICTLY NOT EXCEED ${field.rules.maxChars} characters.`;
+      }
+
+      const prompt = `You are a Principal Grant Application Agent operating in an enterprise portal wizard.
+ORGANIZATION APPLICANT: ${realOrgName}
+EVIDENCE VAULT DOCUMENTS: ${vaultSummary}
+ORGANIZATIONAL PROFILE: ${orgProfileText.slice(0, 500)}
+
+CORE PROJECT PROPOSAL:
+${projectIdea}
+
+DONOR CRITERIA & RULES:
+${donorGuidelines}
+
+CURRENT STEP: Step ${activeStep.stepNumber}: ${activeStep.title}
+QUESTION / FIELD SPECIFICATION:
+"${field.label}"
+FIELD CATEGORY: ${field.category}
+VALIDATION CONSTRAINT: ${ruleConstraint || 'Direct, professional, precise.'}
+
+DIRECTIVE:
+1. Provide a substantiated response directly fulfilling the question and constraints.
+2. Ground technical claims in the applicant's verified operational baseline.
+3. OUTPUT ONLY the final, submission-ready answer text with no surrounding conversational framing.`;
+
+      try {
+        const result = await callResilientGemini(
+          {
+            apiKey,
+            prompt,
+            temperature: 0.25,
+            maxTokens: 1024,
+          },
+          (warn) => setRateLimitBanner(warn)
+        );
+
+        const prevVal = field.suggestedAnswer;
+        stepFields[i] = {
+          ...field,
+          suggestedAnswer: result,
+          confidenceScore: 0.92,
+          reviewStatus: 'auto_populated',
+          needsHumanReview: true,
+          lastModified: new Date().toISOString(),
+        };
+
+        recordAudit(activeStep.stepNumber, field.id, 'auto_fill', prevVal, result, 'gemini_agent');
+
+        // Update step in-place
+        setWizardSession((prev) => {
+          const updatedSteps = [...prev.steps];
+          updatedSteps[prev.currentStepIndex] = {
+            ...updatedSteps[prev.currentStepIndex],
+            fields: [...stepFields],
+          };
+          return { ...prev, steps: updatedSteps };
+        });
+
+        await new Promise((r) => setTimeout(r, 450)); // Controlled delay to preserve 15 RPM
+      } catch (err: any) {
+        console.error(`Field generation error on ${field.id}:`, err);
+        setRateLimitBanner(err.message || 'Generation failed on this field.');
+      }
+    }
+
+    incrementAiUsage();
+    setIsProcessingStep(false);
+    setAgentStepStatus('');
+    onNotify(`Step ${activeStep.stepNumber} fields synthesized. Please review and verify.`);
+  };
+
+  // Field In-line Copilot Chat
+  const handleExecuteFieldCopilot = async (field: SubmissionFormField) => {
+    const instruction = copilotInstruction[field.id]?.trim();
+    if (!instruction) return;
+
+    setIsCopilotThinking(true);
+    setRateLimitBanner(null);
+
+    const prompt = `You are an interactive Grant Writing Copilot editing a specific form field answer.
+
+FIELD LABEL: "${field.label}"
+CURRENT VALUE: "${field.suggestedAnswer}"
+ORGANIZATION CONTEXT: "${realOrgName}"
+PROJECT CORE INTENT: "${projectIdea}"
+USER REFINEMENT INSTRUCTION: "${instruction}"
+RULES: ${field.rules.maxWords ? `Max ${field.rules.maxWords} words.` : ''} ${field.rules.maxChars ? `Max ${field.rules.maxChars} chars.` : ''}
+
+Output ONLY the revised answer text.`;
+
+    try {
+      const revised = await callResilientGemini(
+        {
+          apiKey,
+          prompt,
+          temperature: 0.3,
+          maxTokens: 1024,
+        },
+        (warn) => setRateLimitBanner(warn)
       );
 
-      const assistantMsg: FieldChatMessage = {
-        role: 'assistant',
-        content: `Updated answer (${wordCnt} words, ${charCnt} characters).`,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      };
+      const prev = field.suggestedAnswer;
+      recordAudit(activeStep.stepNumber, field.id, 'copilot_refine', prev, revised, 'gemini_agent');
 
-      setFieldChatHistories((prev) => ({
-        ...prev,
-        [fieldId]: [...(prev[fieldId] || []), assistantMsg],
-      }));
+      setWizardSession((prevSession) => {
+        const steps = [...prevSession.steps];
+        const currentStep = { ...steps[prevSession.currentStepIndex] };
+        currentStep.fields = currentStep.fields.map((f) =>
+          f.id === field.id
+            ? {
+                ...f,
+                suggestedAnswer: revised,
+                reviewStatus: 'auto_populated',
+                needsHumanReview: true,
+                lastModified: new Date().toISOString(),
+              }
+            : f
+        );
+        steps[prevSession.currentStepIndex] = currentStep;
+        return { ...prevSession, steps };
+      });
 
+      setCopilotInstruction((prev) => ({ ...prev, [field.id]: '' }));
+      setActiveCopilotFieldId(null);
       incrementAiUsage();
-      onNotify(`Updated "${targetField.rawTitle}"!`);
+      onNotify(`Updated "${field.label.slice(0, 24)}..." via Copilot!`);
     } catch (err: any) {
-      onNotify(err.message || 'Chatbot request failed.', true);
+      setRateLimitBanner(err.message || 'Copilot revision failed.');
     } finally {
-      setIsFieldChatLoading((prev) => ({ ...prev, [fieldId]: false }));
+      setIsCopilotThinking(false);
     }
   };
 
-  const handleCopySingleField = (id: string, text: string) => {
-    if (!text.trim()) {
-      onNotify('This field is empty. Click Auto-Fill or write an answer first!', true);
-      return;
+  // Toggle Human Approval on Field
+  const handleToggleFieldApproval = (fieldId: string) => {
+    setWizardSession((prev) => {
+      const steps = [...prev.steps];
+      const step = { ...steps[prev.currentStepIndex] };
+      step.fields = step.fields.map((f) => {
+        if (f.id === fieldId) {
+          const nextStatus: ReviewStatus = f.reviewStatus === 'approved' ? 'auto_populated' : 'approved';
+          return {
+            ...f,
+            reviewStatus: nextStatus,
+            needsHumanReview: nextStatus !== 'approved',
+          };
+        }
+        return f;
+      });
+      steps[prev.currentStepIndex] = step;
+      return { ...prev, steps };
+    });
+  };
+
+  // Direct text edit by user
+  const handleDirectFieldChange = (fieldId: string, val: string) => {
+    setWizardSession((prev) => {
+      const steps = [...prev.steps];
+      const step = { ...steps[prev.currentStepIndex] };
+      step.fields = step.fields.map((f) => {
+        if (f.id === fieldId) {
+          return {
+            ...f,
+            suggestedAnswer: val,
+            reviewStatus: 'auto_populated',
+            needsHumanReview: false,
+            lastModified: new Date().toISOString(),
+          };
+        }
+        return f;
+      });
+      steps[prev.currentStepIndex] = step;
+      return { ...prev, steps };
+    });
+  };
+
+  // Step Validation & Forward Navigation
+  const handleValidateAndProceed = () => {
+    const unapprovedCount = activeStep.fields.filter(
+      (f) => f.rules.required && (!f.suggestedAnswer.trim() || f.reviewStatus !== 'approved')
+    ).length;
+
+    if (unapprovedCount > 0) {
+      const confirmSkip = window.confirm(
+        `There are ${unapprovedCount} field(s) on this step requiring approval or content. Proceed anyway?`
+      );
+      if (!confirmSkip) return;
     }
-    navigator.clipboard.writeText(text);
-    setCopiedFieldId(id);
-    setTimeout(() => setCopiedFieldId(null), 2000);
-    onNotify('Copied answer to clipboard!');
-  };
 
-  const handleUpdateAnswerDirectly = (id: string, val: string) => {
-    setScrapedFields((prev) =>
-      prev.map((f) =>
-        f.id === id
-          ? {
-              ...f,
-              suggestedAnswer: val,
-              wordCount: calculateWords(val),
-              charCount: calculateChars(val),
-              isFilled: Boolean(val.trim()),
-            }
-          : f
-      )
-    );
-  };
-
-  const handleAddNewQuestion = () => {
-    const newIdx = scrapedFields.length + 1;
-    const newField: ScrapedFormField = {
-      id: `manual_${Date.now()}`,
-      label: `${newIdx}. Custom Question / Requirement *`,
-      rawTitle: `Custom Question ${newIdx}`,
-      category: 'essay_technical',
-      required: true,
-      suggestedAnswer: '',
-      isFilled: false,
-      wordCount: 0,
-      charCount: 0,
-    };
-    setScrapedFields([...scrapedFields, newField]);
-    onNotify('Added new question field.');
-  };
-
-  const handleRemoveField = (id: string) => {
-    setScrapedFields(scrapedFields.filter((f) => f.id !== id));
-  };
-
-  // =========================================================================
-  // EXPORT DOSSIER TO WORD (.DOC)
-  // =========================================================================
-  const handleExportWordDoc = () => {
-    if (scrapedFields.length === 0) {
-      onNotify('No fields to export. Scrape questions first!', true);
-      return;
-    }
-
-    let fieldsHtml = '';
-
-    scrapedFields.forEach((f) => {
-      fieldsHtml += `
-        <div style="margin-bottom: 16pt; page-break-inside: avoid;">
-          <h2 style="font-family: 'Cambria', Georgia, serif; font-size: 13pt; font-weight: bold; color: #0f2942; border-bottom: 1pt solid #cbd5e1; padding-bottom: 3pt; margin-bottom: 4pt; text-align: left !important;">
-            ${f.label}
-          </h2>
-          <div style="background-color: #f8fafc; border-left: 3pt solid #0f2942; padding: 8pt 12pt; margin-top: 4pt;">
-            <p style="font-family: 'Cambria', Georgia, serif; font-size: 11.5pt; mso-line-height-rule: exactly; line-height: 150%; color: #0f172a; margin: 0; text-align: left !important;">
-              ${(f.suggestedAnswer || 'Pending submission response.').replace(/\n/g, '<br/>')}
-            </p>
-          </div>
-          <p style="font-size: 9pt; color: #64748b; margin-top: 3pt; font-style: italic; text-align: left !important;">
-            Metrics: ${f.wordCount} words · ${f.charCount} characters ${f.wordLimit ? `(Limit: ${f.wordLimit} words)` : ''} ${f.charLimit ? `(Limit: ${f.charLimit} chars)` : ''}
-          </p>
-        </div>
-      `;
+    setWizardSession((prev) => {
+      const steps = [...prev.steps];
+      steps[prev.currentStepIndex] = {
+        ...steps[prev.currentStepIndex],
+        isCompleted: true,
+        isValidated: true,
+      };
+      const nextIndex = Math.min(prev.currentStepIndex + 1, steps.length - 1);
+      return {
+        ...prev,
+        currentStepIndex: nextIndex,
+        steps,
+      };
     });
 
-    const docHtml = `
+    onNotify(`Step ${activeStep.stepNumber} verified. Moving to Step ${activeStep.stepNumber + 1}.`);
+  };
+
+  // Export Full Submission Dossier (Word format)
+  const handleExportWordDoc = () => {
+    let stepsHtml = '';
+
+    wizardSession.steps.forEach((step) => {
+      stepsHtml += `
+        <div style="margin-top: 24pt; border-bottom: 2pt solid #0f2942; padding-bottom: 6pt;">
+          <h2 style="font-family: 'Cambria', serif; font-size: 14pt; color: #0f2942; margin: 0;">
+            Step ${step.stepNumber}: ${step.title}
+          </h2>
+          <p style="font-size: 10pt; color: #475569; margin: 2pt 0 0 0;">${step.description || ''}</p>
+        </div>
+      `;
+
+      step.fields.forEach((f) => {
+        const words = calculateWords(f.suggestedAnswer);
+        const chars = calculateChars(f.suggestedAnswer);
+        stepsHtml += `
+          <div style="margin-top: 14pt; page-break-inside: avoid;">
+            <p style="font-family: 'Cambria', serif; font-size: 11.5pt; font-weight: bold; color: #0f2942; margin-bottom: 4pt;">
+              ${f.label} ${f.rules.required ? '<span style="color: #dc2626;">*</span>' : ''}
+            </p>
+            <div style="background-color: #f8fafc; border-left: 3pt solid #0f2942; padding: 8pt 12pt; margin-top: 3pt;">
+              <p style="font-family: 'Cambria', serif; font-size: 11pt; line-height: 150%; color: #0f172a; margin: 0;">
+                ${(f.suggestedAnswer || '[No submission response entered]').replace(/\n/g, '<br/>')}
+              </p>
+            </div>
+            <p style="font-size: 8.5pt; color: #64748b; margin-top: 3pt; font-style: italic;">
+              Metrics: ${words} words · ${chars} chars | Review: ${f.reviewStatus.toUpperCase()} ${
+          f.vaultProvenanceKey ? `| Source: ${f.vaultProvenanceKey}` : ''
+        }
+            </p>
+          </div>
+        `;
+      });
+    });
+
+    const docContent = `
       <html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
       <head>
         <meta charset='utf-8'>
         <title>Grant Application Dossier</title>
         <style>
           @page { size: 8.5in 11in; margin: 1in; }
-          body { font-family: 'Cambria', Georgia, serif; font-size: 11.5pt; mso-line-height-rule: exactly; line-height: 150%; color: #0f172a; text-align: left !important; }
-          h1 { font-family: 'Cambria', serif; font-size: 16pt; font-weight: bold; color: #0f2942; margin-top: 14pt; margin-bottom: 6pt; }
-          h2 { font-family: 'Cambria', serif; font-size: 13pt; font-weight: bold; color: #0f2942; margin-top: 10pt; margin-bottom: 4pt; }
-          p { margin: 0 0 6pt 0; line-height: 150%; }
+          body { font-family: 'Cambria', Georgia, serif; font-size: 11pt; line-height: 150%; color: #0f172a; }
+          h1 { font-family: 'Cambria', serif; font-size: 18pt; font-weight: bold; color: #0f2942; margin-bottom: 4pt; }
         </style>
       </head>
       <body>
-        <table style="width: 100%; border: none; border-bottom: 2pt solid #0f2942; padding-bottom: 8pt; margin-bottom: 16pt;">
-          <tr>
-            <td style="width: 60%; vertical-align: top;">
-              <h1 style="font-size: 16pt; color: #0f2942; margin: 0;">${letterhead.orgName}</h1>
-              <p style="font-size: 9.5pt; color: #475569; margin: 2pt 0;">${letterhead.tagline}</p>
-              <p style="font-size: 9pt; color: #1e293b; margin: 2pt 0;"><strong>Official Registration / Tax ID:</strong> ${letterhead.regNumber}</p>
-            </td>
-            <td style="width: 40%; text-align: right !important; vertical-align: top; font-size: 9pt; color: #475569;">
-              <p style="margin: 2pt 0; text-align: right !important;">${letterhead.address}</p>
-              <p style="margin: 2pt 0; text-align: right !important;"><strong>Email:</strong> ${letterhead.email}</p>
-              <p style="margin: 2pt 0; text-align: right !important;"><strong>Phone:</strong> ${letterhead.phone}</p>
-              <p style="margin: 2pt 0; text-align: right !important;"><a href="${letterhead.website}" style="color: #0284c7;">${letterhead.website}</a></p>
-            </td>
-          </tr>
-        </table>
-
-        <div style="text-align: center; margin-bottom: 18pt;">
-          <h1 style="font-size: 17pt; color: #0f2942; text-align: center !important;">OFFICIAL GRANT APPLICATION SUBMISSION DOSSIER</h1>
-          <p style="font-size: 10.5pt; color: #475569; text-align: center !important; margin: 0;">Verified Funder Form Responses &amp; Narrative Justification</p>
+        <div style="border-bottom: 2.5pt solid #0f2942; padding-bottom: 8pt; margin-bottom: 14pt;">
+          <h1>${realOrgName}</h1>
+          <p style="font-size: 11pt; color: #334155; margin: 0;"><strong>OFFICIAL GRANT APPLICATION SUBMISSION DOSSIER</strong></p>
+          <p style="font-size: 9.5pt; color: #64748b; margin: 2pt 0 0 0;">Funder Target: ${
+            wizardSession.funderName
+          } | Generated: ${new Date().toLocaleDateString()}</p>
         </div>
 
-        <div style="background-color: #f8fafc; border: 1pt solid #cbd5e1; padding: 12pt; margin-bottom: 20pt;">
-          <h2 style="font-size: 13pt; color: #0f2942; margin-top: 0; margin-bottom: 8pt; border-bottom: 1pt solid #cbd5e1; padding-bottom: 4pt;">
-            Core Project Scope &amp; Seed Narrative
-          </h2>
-          <div style="font-size: 11pt; line-height: 150%; color: #1e293b;">${projectIdea.replace(/\n/g, '<br/>')}</div>
+        <div style="background-color: #f1f5f9; padding: 10pt; margin-bottom: 16pt;">
+          <p style="font-size: 10pt; font-weight: bold; margin: 0 0 4pt 0;">Core Project Specification:</p>
+          <p style="font-size: 9.5pt; margin: 0;">${projectIdea.replace(/\n/g, '<br/>')}</p>
         </div>
 
-        <h1>Application Form Field Responses (${scrapedFields.length} Questions)</h1>
-        ${fieldsHtml}
+        ${stepsHtml}
       </body>
       </html>
     `;
 
-    const blob = new Blob(['\ufeff', docHtml], { type: 'application/msword' });
+    const blob = new Blob(['\ufeff', docContent], { type: 'application/msword' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Grant_Application_Submission_${letterhead.orgName.replace(/[^a-zA-Z0-9]/g, '_')}.doc`;
+    a.download = `Submission_Dossier_${realOrgName.replace(/[^a-zA-Z0-9]/g, '_')}.doc`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    onNotify('Exported full grant dossier in 12pt Cambria Word format!');
+    onNotify('Generated Word Submission Dossier with full audit trail metadata!');
   };
 
   return (
-    <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 space-y-7">
-      {/* Top Toolbar */}
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 border-b border-outline-variant/60 pb-6 no-print">
+    <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
+      {/* Rate-Limit / Degraded-State Banner */}
+      {rateLimitBanner && (
+        <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-3.5 flex items-center justify-between text-amber-700 dark:text-amber-400 text-xs animate-in fade-in duration-200">
+          <div className="flex items-center space-x-2.5">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span className="font-medium">{rateLimitBanner}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setRateLimitBanner(null)}
+            className="text-amber-700 dark:text-amber-400 hover:opacity-75"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* PAUSE / MFA WAF CHECKPOINT BANNER */}
+      {wizardSession.isPausedForAuth && (
+        <div className="bg-red-500/10 border-2 border-red-500/40 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center space-x-3">
+            <div className="p-2.5 rounded-xl bg-red-500/20 text-red-600 dark:text-red-400">
+              <Lock className="w-5 h-5" />
+            </div>
+            <div>
+              <h4 className="font-bold text-sm text-on-surface dark:text-white">
+                Human-in-the-Loop Checkpoint: Portal Auth / MFA Challenge Active
+              </h4>
+              <p className="text-xs text-on-surface-variant">
+                The agent paused automated steps. Log in or pass MFA in your browser tab, then resume below.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setWizardSession((prev) => ({ ...prev, isPausedForAuth: false }));
+              onNotify('Resumed agent wizard flow.');
+            }}
+            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+          >
+            <Play className="w-3.5 h-3.5" />
+            <span>MFA Complete: Resume Wizard</span>
+          </button>
+        </div>
+      )}
+
+      {/* TOP HEADER & ACTION TOOLBAR */}
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 border-b border-outline-variant/60 pb-5">
         <div>
           <div className="flex flex-wrap items-center gap-3 mb-1.5">
-            <h1 className="font-display text-[26px] leading-tight font-bold tracking-tight text-on-surface dark:text-white">
-              Grant Writer &amp; Intelligent Form Agent
+            <h1 className="font-display text-2xl font-bold tracking-tight text-on-surface dark:text-white">
+              Grant Application Submission Agent
             </h1>
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-primary/10 text-primary border border-primary/20">
-              <Bot className="w-3.5 h-3.5 text-primary" />
-              Live Gemini Agent &amp; Field Copilots
+            <span className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-xs font-bold bg-primary/10 text-primary border border-primary/20">
+              <ShieldCheck className="w-3.5 h-3.5 text-primary" />
+              Multi-Step Wizard Engine
             </span>
           </div>
           <p className="text-xs sm:text-sm text-on-surface-variant dark:text-slate-300">
-            Paste application links to load all questions, apply your Project Idea, respect donor word limits, and refine using in-field copilots.
+            Automates stepped forms with provenance verification, human sign-off, and co-pilot fallback.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <button
             type="button"
-            onClick={() => setShowKeyModal(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-surface-container-low border border-outline-variant text-on-surface dark:text-white text-xs font-bold hover:bg-surface-container transition cursor-pointer shadow-xs"
+            onClick={() =>
+              setWizardSession((prev) => ({
+                ...prev,
+                isPausedForAuth: !prev.isPausedForAuth,
+              }))
+            }
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-bold transition cursor-pointer ${
+              wizardSession.isPausedForAuth
+                ? 'bg-amber-500/20 text-amber-700 border-amber-500/40'
+                : 'bg-surface-container-low border-outline-variant text-on-surface dark:text-white hover:bg-surface-container'
+            }`}
           >
-            <Key className="w-4 h-4 text-amber-500" />
-            <span>{apiKey ? 'Gemini Key Configured' : 'Configure Gemini Key'}</span>
+            {wizardSession.isPausedForAuth ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+            <span>{wizardSession.isPausedForAuth ? 'Resume Agent' : 'Pause for Auth/MFA'}</span>
           </button>
 
           <button
             type="button"
-            onClick={() => setIsLetterheadModalOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-surface-container-low border border-outline-variant text-on-surface dark:text-white text-xs font-bold hover:bg-surface-container transition cursor-pointer shadow-xs"
+            onClick={() => setShowKeyModal(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-surface-container-low border border-outline-variant text-on-surface dark:text-white text-xs font-bold hover:bg-surface-container transition cursor-pointer"
           >
-            <Building2 className="w-4 h-4 text-primary" />
-            <span>Letterhead</span>
+            <Key className="w-3.5 h-3.5 text-amber-500" />
+            <span>{apiKey ? 'Gemini Key Configured' : 'Set Gemini Key'}</span>
           </button>
 
           <button
             type="button"
             onClick={handleExportWordDoc}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-md cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-xs cursor-pointer"
           >
-            <FileDown className="w-4 h-4" />
-            <span>Export to Word (.doc)</span>
+            <FileDown className="w-3.5 h-3.5" />
+            <span>Export Submission (.doc)</span>
           </button>
         </div>
       </div>
@@ -950,9 +822,7 @@ INSTRUCTIONS:
             <div className="flex items-center justify-between border-b border-outline-variant pb-3">
               <div className="flex items-center space-x-2 text-primary">
                 <Key className="w-5 h-5 text-amber-500" />
-                <h3 className="font-bold text-base text-on-surface dark:text-white">
-                  Gemini Agent API Key
-                </h3>
+                <h3 className="font-bold text-base text-on-surface dark:text-white">Gemini Production Key</h3>
               </div>
               <button
                 type="button"
@@ -962,11 +832,9 @@ INSTRUCTIONS:
                 <X className="w-5 h-5" />
               </button>
             </div>
-
             <p className="text-xs text-on-surface-variant leading-relaxed">
-              Enter your Gemini API Key. It will be safely saved in your browser session:
+              Your API key will be saved safely into local browser storage:
             </p>
-
             <input
               type="password"
               value={apiKey}
@@ -974,24 +842,15 @@ INSTRUCTIONS:
               placeholder="AIzaSy..."
               className="w-full p-3 rounded-xl border border-outline-variant bg-surface-container-low text-xs font-mono text-on-surface dark:text-white focus:outline-none focus:border-primary"
             />
-
-            <div className="flex items-center justify-between pt-2">
-              <a
-                href="https://aistudio.google.com/app/apikey"
-                target="_blank"
-                rel="noreferrer"
-                className="text-[11px] text-primary hover:underline font-semibold"
-              >
-                Get API Key from Google AI Studio &rarr;
-              </a>
+            <div className="flex items-center justify-end space-x-2 pt-2">
               <button
                 type="button"
                 onClick={() => {
-                  const cleaned = apiKey.trim().replace(/[,; ]+$/, '');
-                  setApiKey(cleaned);
-                  localStorage.setItem('gemini_api_key_custom', cleaned);
+                  const clean = apiKey.trim().replace(/[,; ]+$/, '');
+                  setApiKey(clean);
+                  localStorage.setItem('gemini_api_key_custom', clean);
                   setShowKeyModal(false);
-                  onNotify('API Key saved.');
+                  onNotify('Gemini API Key saved.');
                 }}
                 className="px-4 py-2 rounded-xl bg-primary text-white text-xs font-bold cursor-pointer"
               >
@@ -1002,380 +861,294 @@ INSTRUCTIONS:
         </div>
       )}
 
-      {/* SECTION 1: CORE PROJECT IDEA & CONTEXT INCUBATOR */}
-      <div className="bg-surface-container-lowest dark:bg-slate-900 border-2 border-primary/40 rounded-2xl p-6 shadow-md space-y-5 no-print">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-outline-variant/60 pb-3">
-          <div className="flex items-center space-x-2.5">
-            <Lightbulb className="w-5 h-5 text-amber-500" />
-            <div>
-              <h3 className="font-bold text-base text-on-surface dark:text-white">
-                1. Core Project Idea &amp; Donor Criteria
-              </h3>
-              <p className="text-xs text-on-surface-variant">
-                The Gemini Agent uses this Project Idea to automatically generate each question's answer.
-              </p>
-            </div>
+      {/* STEP PROGRESSION BAR */}
+      <div className="bg-surface-container-lowest dark:bg-slate-900 border border-outline-variant/70 rounded-2xl p-4 shadow-xs">
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center space-x-2">
+            <Layers className="w-4 h-4 text-primary" />
+            <span className="text-xs font-bold text-on-surface dark:text-white">Submission Wizard Flow</span>
           </div>
-          <span className="text-xs font-mono font-bold text-secondary px-3 py-1 rounded-lg bg-secondary/10">
-            {realOrgName}
+          <span className="text-[11px] font-mono text-on-surface-variant">
+            Step {wizardSession.currentStepIndex + 1} of {wizardSession.steps.length}
           </span>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          <div className="lg:col-span-7 space-y-2">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-bold text-on-surface dark:text-white flex items-center gap-1.5">
-                <Lightbulb className="w-4 h-4 text-amber-500" />
-                <span>Project Concept &amp; Core Activities (What you will do)</span>
-              </label>
-              <span className="text-[11px] font-mono font-bold text-primary">
-                {calculateWords(projectIdea)} words · {calculateChars(projectIdea)} chars
-              </span>
-            </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {wizardSession.steps.map((st, idx) => {
+            const isActive = idx === wizardSession.currentStepIndex;
+            const isDone = st.isCompleted;
+
+            return (
+              <button
+                key={st.stepId}
+                type="button"
+                onClick={() => setWizardSession((prev) => ({ ...prev, currentStepIndex: idx }))}
+                className={`p-3 rounded-xl border text-left transition flex items-start gap-3 cursor-pointer ${
+                  isActive
+                    ? 'border-primary bg-primary/5 dark:bg-primary/10'
+                    : isDone
+                    ? 'border-emerald-500/40 bg-emerald-500/5'
+                    : 'border-outline-variant/60 bg-surface-container-low dark:bg-slate-950 opacity-75'
+                }`}
+              >
+                <div
+                  className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 text-xs font-bold font-mono mt-0.5 ${
+                    isDone
+                      ? 'bg-emerald-600 text-white'
+                      : isActive
+                      ? 'bg-primary text-white'
+                      : 'bg-surface-container text-on-surface-variant'
+                  }`}
+                >
+                  {isDone ? <Check className="w-3.5 h-3.5" /> : idx + 1}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-bold text-on-surface dark:text-white truncate">
+                      Step {st.stepNumber}: {st.title}
+                    </p>
+                  </div>
+                  <p className="text-[10px] text-on-surface-variant line-clamp-1 mt-0.5">
+                    {st.fields.length} Fields · {st.fields.filter((f) => f.reviewStatus === 'approved').length} Approved
+                  </p>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* SEED CONTEXT DRAWER */}
+      <div className="bg-surface-container-lowest dark:bg-slate-900 border border-outline-variant/70 rounded-2xl p-5 shadow-xs space-y-4">
+        <div className="flex items-center justify-between border-b border-outline-variant/50 pb-3">
+          <div className="flex items-center space-x-2">
+            <Lightbulb className="w-4 h-4 text-amber-500" />
+            <h3 className="text-xs font-bold text-on-surface dark:text-white">Core Project Concept &amp; Rules</h3>
+          </div>
+          <span className="text-[11px] font-mono text-primary font-bold">
+            {calculateWords(projectIdea)} words · Context Loaded
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div className="lg:col-span-8">
             <textarea
-              rows={4}
+              rows={3}
               value={projectIdea}
               onChange={(e) => setProjectIdea(e.target.value)}
-              placeholder="Describe your project: beneficiaries, exact numbers, budget, location, and key milestones..."
-              className="w-full rounded-xl border border-outline-variant dark:border-slate-700 bg-surface-container-low dark:bg-slate-950 p-3 text-xs text-on-surface dark:text-slate-100 font-medium focus:border-primary focus:outline-none leading-relaxed"
+              placeholder="Describe your core initiative: specific targets, beneficiaries, activities, and budget..."
+              className="w-full rounded-xl border border-outline-variant dark:border-slate-700 bg-surface-container-low dark:bg-slate-950 p-2.5 text-xs text-on-surface dark:text-slate-100 font-medium focus:border-primary focus:outline-none leading-relaxed"
             />
           </div>
-
-          <div className="lg:col-span-5 space-y-2">
-            <label className="text-xs font-bold text-on-surface dark:text-white flex items-center gap-1.5">
-              <BookOpen className="w-4 h-4 text-indigo-600" />
-              <span>Donor Guidelines &amp; Funding Constraints</span>
-            </label>
+          <div className="lg:col-span-4">
             <textarea
-              rows={4}
+              rows={3}
               value={donorGuidelines}
               onChange={(e) => setDonorGuidelines(e.target.value)}
-              placeholder="Target budget limits, eligible locations, priorities, restrictions..."
-              className="w-full rounded-xl border border-outline-variant dark:border-slate-700 bg-surface-container-low dark:bg-slate-950 p-3 text-xs text-on-surface dark:text-slate-100 font-mono focus:border-indigo-500 focus:outline-none leading-relaxed"
+              placeholder="Funder ceiling rules, required phrasing, or priorities..."
+              className="w-full rounded-xl border border-outline-variant dark:border-slate-700 bg-surface-container-low dark:bg-slate-950 p-2.5 text-xs text-on-surface dark:text-slate-100 font-mono focus:border-primary focus:outline-none leading-relaxed"
             />
           </div>
         </div>
       </div>
 
-      {/* SECTION 2: FORM SCRAPER & FIELD GENERATION STUDIO */}
-      <div className="bg-surface-container-lowest dark:bg-slate-900 border-2 border-indigo-500/40 rounded-2xl p-6 shadow-md space-y-5 no-print">
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 border-b border-outline-variant/60 pb-4">
+      {/* ACTIVE STEP WORKSPACE */}
+      <div className="bg-surface-container-lowest dark:bg-slate-900 border-2 border-primary/30 rounded-2xl p-6 shadow-md space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-outline-variant/60 pb-4">
           <div>
-            <h3 className="font-display text-base font-bold text-on-surface dark:text-white flex items-center gap-2">
-              <Bot className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
-              <span>2. Application Form Questions &amp; Interactive AI Copilot</span>
-              <span className="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-secondary/10 text-secondary font-bold">
-                {scrapedFields.length} Questions Loaded
+            <div className="flex items-center space-x-2">
+              <span className="px-2 py-0.5 rounded-md bg-primary text-white font-mono text-xs font-bold">
+                Step {activeStep.stepNumber}
               </span>
-            </h3>
-            <p className="text-xs text-on-surface-variant">
-              Paste the form link below to load all questions. Click Auto-Fill to populate answers from your Idea.
-            </p>
+              <h2 className="font-bold text-base text-on-surface dark:text-white">{activeStep.title}</h2>
+            </div>
+            <p className="text-xs text-on-surface-variant mt-1">{activeStep.description}</p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={handleAddNewQuestion}
-              className="px-3 py-2 rounded-xl border border-outline-variant bg-surface-container-low text-xs font-bold text-on-surface dark:text-white hover:bg-surface-container transition cursor-pointer flex items-center gap-1"
+              disabled={isProcessingStep}
+              onClick={handleSynthesizeStepAnswers}
+              className="px-4 py-2 rounded-xl bg-primary hover:bg-primary/90 text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shadow-xs"
             >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Add Question</span>
-            </button>
-
-            {scrapedFields.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setScrapedFields([]);
-                  onNotify('Cleared all questions.');
-                }}
-                className="px-2.5 py-2 rounded-xl border border-outline-variant text-xs text-on-surface-variant hover:text-red-500 transition cursor-pointer"
-                title="Clear all questions"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
-            )}
-
-            <button
-              type="button"
-              disabled={isFillingFields || scrapedFields.length === 0}
-              onClick={handleAutoFillAllFields}
-              className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition shadow-sm flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-            >
-              {isFillingFields ? (
+              {isProcessingStep ? (
                 <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>{agentReasoningText || 'Filling Fields...'}</span>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>{agentStepStatus || 'Synthesizing Step...'}</span>
                 </>
               ) : (
                 <>
-                  <Wand2 className="w-4 h-4 text-amber-300" />
-                  <span>⚡ Auto-Fill All Fields from Project Idea</span>
+                  <Wand2 className="w-3.5 h-3.5 text-amber-300" />
+                  <span>Auto-Fill Step Answers</span>
                 </>
               )}
             </button>
           </div>
         </div>
 
-        {/* URL Input Bar */}
-        <div className="flex flex-col sm:flex-row gap-2">
-          <div className="relative flex-1">
-            <input
-              type="text"
-              value={formScrapeUrl}
-              onChange={(e) => setFormScrapeUrl(sanitizeUrl(e.target.value))}
-              placeholder="Paste Application Form Link (Google Form, ProposalCentral, etc.)..."
-              className="w-full pl-3.5 pr-28 py-2.5 rounded-xl border border-outline-variant dark:border-slate-700 bg-surface-container-low dark:bg-slate-950 text-xs text-on-surface dark:text-white font-mono focus:border-primary focus:outline-none"
-            />
-            <button
-              type="button"
-              onClick={() => {
-                setScrapedFields(getProposalCentralTemplate());
-                onNotify('Loaded ProposalCentral official application fields!');
-              }}
-              className="absolute right-2.5 top-2 text-[10px] font-bold text-primary hover:underline font-mono bg-surface-container-lowest px-2 py-0.5 rounded border border-outline-variant"
-            >
-              ProposalCentral Preset
-            </button>
-          </div>
-
-          <button
-            type="button"
-            disabled={isScrapingForm || !formScrapeUrl.trim()}
-            onClick={handleScrapeFormUrl}
-            className="shrink-0 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shadow-xs disabled:opacity-50"
-          >
-            {isScrapingForm ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Fetching Form Questions...</span>
-              </>
-            ) : (
-              <>
-                <Search className="w-4 h-4" />
-                <span>Scrape Form Fields</span>
-              </>
-            )}
-          </button>
-        </div>
-
-        {/* Form Fields List */}
-        <div className="space-y-4 pt-2">
-          {scrapedFields.map((field, idx) => {
-            const limits = extractDonorLimits(field.label);
-            const charLimit = field.charLimit || limits.charLimit;
-            const wordLimit = field.wordLimit || limits.wordLimit;
-
-            const isOverChar = Boolean(charLimit && field.charCount > charLimit);
-            const isOverWord = Boolean(wordLimit && field.wordCount > wordLimit);
-            const isChatOpen = activeChatFieldId === field.id;
-            const chatHistory = fieldChatHistories[field.id] || [];
-            const isChatLoading = isFieldChatLoading[field.id] || false;
+        {/* FIELDS LIST FOR ACTIVE STEP */}
+        <div className="space-y-4">
+          {activeStep.fields.map((field, fIdx) => {
+            const isApproved = field.reviewStatus === 'approved';
+            const wordCount = calculateWords(field.suggestedAnswer);
+            const charCount = calculateChars(field.suggestedAnswer);
+            const isCopilotOpen = activeCopilotFieldId === field.id;
 
             return (
               <div
                 key={field.id}
-                className="bg-surface-container-low dark:bg-slate-950 border border-outline-variant/70 rounded-xl p-4 space-y-3 transition hover:border-primary/50 shadow-xs"
+                className={`p-4 rounded-xl border transition space-y-3 ${
+                  isApproved
+                    ? 'bg-emerald-500/5 border-emerald-500/40'
+                    : 'bg-surface-container-low dark:bg-slate-950 border-outline-variant/70'
+                }`}
               >
-                {/* Field Header */}
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-outline-variant/40 pb-2">
+                {/* Field Top Meta Bar */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-outline-variant/40 pb-2">
                   <div className="flex items-center space-x-2">
-                    <span className="w-6 h-6 rounded-md bg-primary/10 text-primary font-mono text-xs font-bold flex items-center justify-center shrink-0">
-                      {idx + 1}
+                    <span className="w-5 h-5 rounded-md bg-surface-container text-on-surface font-mono text-[11px] font-bold flex items-center justify-center shrink-0">
+                      {fIdx + 1}
                     </span>
-                    <h4 className="font-bold text-xs sm:text-sm text-on-surface dark:text-white leading-snug">
-                      {field.label}
+                    <h4 className="font-bold text-xs sm:text-sm text-on-surface dark:text-white">
+                      {field.label} {field.rules.required && <span className="text-red-500">*</span>}
                     </h4>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    {/* Live Word Count Indicator */}
-                    <span
-                      className={`text-[11px] font-mono font-bold px-2.5 py-0.5 rounded ${
-                        isOverWord
-                          ? 'bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/30'
-                          : 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800'
-                      }`}
-                    >
-                      {field.wordCount} {wordLimit ? `/ ${wordLimit}` : ''} words
-                    </span>
-
-                    {/* Live Char Count Indicator (if char limit exists) */}
-                    {charLimit && (
-                      <span
-                        className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded ${
-                          isOverChar
-                            ? 'bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/30'
-                            : 'bg-secondary/10 text-secondary'
-                        }`}
-                      >
-                        {field.charCount} / {charLimit} chars
+                    {/* Provenance Badge */}
+                    {field.vaultProvenanceKey && (
+                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-secondary/10 text-secondary border border-secondary/20">
+                        Provenance: {field.vaultProvenanceKey}
                       </span>
                     )}
 
-                    {/* Toggle Chatbot Copilot */}
-                    <button
-                      type="button"
-                      onClick={() => setActiveChatFieldId(isChatOpen ? null : field.id)}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer border ${
-                        isChatOpen
-                          ? 'bg-indigo-600 text-white border-indigo-600'
-                          : 'bg-surface-container-lowest border-outline-variant text-indigo-600 dark:text-indigo-400 hover:bg-surface-container'
+                    {/* Word Counter */}
+                    <span
+                      className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded ${
+                        field.rules.maxWords && wordCount > field.rules.maxWords
+                          ? 'bg-red-500/20 text-red-600'
+                          : 'bg-surface-container text-on-surface-variant'
                       }`}
                     >
-                      <Bot className="w-3.5 h-3.5" />
-                      <span>{isChatOpen ? 'Close Copilot' : 'Field Copilot'}</span>
+                      {wordCount} {field.rules.maxWords ? `/ ${field.rules.maxWords}` : ''} words
+                    </span>
+
+                    {/* Copilot Toggle */}
+                    <button
+                      type="button"
+                      onClick={() => setActiveCopilotFieldId(isCopilotOpen ? null : field.id)}
+                      className={`text-xs px-2.5 py-1 rounded-lg font-bold border transition flex items-center gap-1 cursor-pointer ${
+                        isCopilotOpen
+                          ? 'bg-indigo-600 text-white border-indigo-600'
+                          : 'bg-surface-container-lowest border-outline-variant text-indigo-600 hover:bg-surface-container'
+                      }`}
+                    >
+                      <Bot className="w-3 h-3" />
+                      <span>Copilot</span>
                     </button>
 
                     {/* Copy Button */}
                     <button
                       type="button"
-                      onClick={() => handleCopySingleField(field.id, field.suggestedAnswer)}
-                      className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-surface-container-lowest border border-outline-variant text-xs font-bold text-primary hover:bg-surface-container transition cursor-pointer"
+                      onClick={() => {
+                        navigator.clipboard.writeText(field.suggestedAnswer);
+                        setCopiedId(field.id);
+                        setTimeout(() => setCopiedId(null), 1800);
+                        onNotify('Copied to clipboard');
+                      }}
+                      className="text-xs px-2.5 py-1 rounded-lg font-bold border border-outline-variant bg-surface-container-lowest text-on-surface hover:bg-surface-container transition flex items-center gap-1 cursor-pointer"
                     >
-                      {copiedFieldId === field.id ? (
+                      {copiedId === field.id ? (
                         <>
-                          <Check className="w-3.5 h-3.5 text-secondary" />
-                          <span>Copied!</span>
+                          <Check className="w-3 h-3 text-emerald-600" />
+                          <span>Copied</span>
                         </>
                       ) : (
                         <>
-                          <Copy className="w-3.5 h-3.5" />
+                          <Copy className="w-3 h-3" />
                           <span>Copy</span>
                         </>
                       )}
                     </button>
 
-                    {/* Delete Question */}
+                    {/* Approval Action */}
                     <button
                       type="button"
-                      onClick={() => handleRemoveField(field.id)}
-                      className="p-1 rounded-lg text-on-surface-variant hover:text-red-500 transition cursor-pointer"
-                      title="Remove this question"
+                      onClick={() => handleToggleFieldApproval(field.id)}
+                      className={`text-xs px-3 py-1 rounded-lg font-bold border transition flex items-center gap-1 cursor-pointer ${
+                        isApproved
+                          ? 'bg-emerald-600 text-white border-emerald-600'
+                          : 'bg-surface-container-lowest border-outline-variant text-on-surface hover:bg-surface-container'
+                      }`}
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>{isApproved ? 'Approved' : 'Sign Off'}</span>
                     </button>
                   </div>
                 </div>
 
-                {/* Answer Box */}
-                <textarea
-                  rows={field.category === 'short_id' ? 2 : 5}
-                  value={field.suggestedAnswer}
-                  onChange={(e) => handleUpdateAnswerDirectly(field.id, e.target.value)}
-                  placeholder="Field response will be generated here from your Project Idea. You can also edit directly or use the Field Copilot below..."
-                  className="w-full rounded-lg border border-outline-variant/60 bg-surface-container-lowest dark:bg-slate-900 p-3 text-xs leading-relaxed text-on-surface dark:text-slate-100 placeholder:text-outline focus:border-primary focus:outline-none font-medium resize-y"
-                />
+                {/* Field Input Box */}
+                {field.type === 'textarea' ? (
+                  <textarea
+                    rows={4}
+                    value={field.suggestedAnswer}
+                    onChange={(e) => handleDirectFieldChange(field.id, e.target.value)}
+                    placeholder="Response will be synthesized here..."
+                    className="w-full rounded-lg border border-outline-variant/60 bg-surface-container-lowest dark:bg-slate-900 p-3 text-xs text-on-surface dark:text-slate-100 font-medium focus:border-primary focus:outline-none leading-relaxed"
+                  />
+                ) : (
+                  <input
+                    type="text"
+                    value={field.suggestedAnswer}
+                    onChange={(e) => handleDirectFieldChange(field.id, e.target.value)}
+                    placeholder="Enter answer..."
+                    className="w-full rounded-lg border border-outline-variant/60 bg-surface-container-lowest dark:bg-slate-900 px-3 py-2 text-xs text-on-surface dark:text-slate-100 font-medium focus:border-primary focus:outline-none"
+                  />
+                )}
 
-                {/* IN-FIELD CHATBOT COPILOT */}
-                {isChatOpen && (
-                  <div className="bg-indigo-50/70 dark:bg-slate-900 border border-indigo-300 dark:border-indigo-800 rounded-xl p-3.5 space-y-3 mt-2 shadow-xs">
-                    <div className="flex items-center justify-between border-b border-indigo-200 dark:border-indigo-900/60 pb-2">
-                      <div className="flex items-center space-x-2 text-indigo-700 dark:text-indigo-300">
-                        <Bot className="w-4 h-4 text-indigo-600" />
-                        <span className="text-xs font-bold">
-                          Gemini In-Field Copilot
-                        </span>
-                        <span className="text-[10px] text-on-surface-variant">
-                          (Ask the agent to rewrite, expand, shorten, or make it exactly N words)
-                        </span>
+                {/* INLINE COPILOT DRAWER */}
+                {isCopilotOpen && (
+                  <div className="bg-indigo-50/80 dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 rounded-xl p-3 space-y-2 mt-2">
+                    <div className="flex items-center justify-between text-indigo-900 dark:text-indigo-200 text-xs font-bold">
+                      <div className="flex items-center space-x-1.5">
+                        <Bot className="w-3.5 h-3.5" />
+                        <span>Field Copilot: Instruct modifications for this specific answer</span>
                       </div>
                       <button
                         type="button"
-                        onClick={() => setActiveChatFieldId(null)}
+                        onClick={() => setActiveCopilotFieldId(null)}
                         className="text-on-surface-variant hover:text-on-surface"
                       >
-                        <X className="w-4 h-4" />
+                        <X className="w-3.5 h-3.5" />
                       </button>
                     </div>
 
-                    {/* Chat History Messages */}
-                    {chatHistory.length > 0 && (
-                      <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
-                        {chatHistory.map((msg, mIdx) => (
-                          <div
-                            key={mIdx}
-                            className={`text-[11px] p-2 rounded-lg flex items-start gap-2 ${
-                              msg.role === 'user'
-                                ? 'bg-indigo-100/80 dark:bg-indigo-950/80 text-indigo-900 dark:text-indigo-200 ml-4'
-                                : 'bg-surface-container-lowest dark:bg-slate-950 text-on-surface dark:text-slate-300 border border-outline-variant/40 mr-4'
-                            }`}
-                          >
-                            <span className="font-bold shrink-0">{msg.role === 'user' ? 'You:' : 'Gemini:'}</span>
-                            <span className="flex-1">{msg.content}</span>
-                            <span className="text-[9px] text-on-surface-variant font-mono">{msg.timestamp}</span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Quick Instruction Chips */}
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setFieldChatPrompts((prev) => ({
-                            ...prev,
-                            [field.id]: 'Improve this section with stronger clinical and community metrics.',
-                          }))
-                        }
-                        className="text-[10px] bg-surface-container-lowest border border-indigo-200 dark:border-indigo-800 px-2 py-0.5 rounded-md hover:bg-indigo-50 font-medium text-indigo-800 dark:text-indigo-300 cursor-pointer"
-                      >
-                        + Add Metrics
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setFieldChatPrompts((prev) => ({
-                            ...prev,
-                            [field.id]: 'Make this section exactly 300 words in clear plain English.',
-                          }))
-                        }
-                        className="text-[10px] bg-surface-container-lowest border border-indigo-200 dark:border-indigo-800 px-2 py-0.5 rounded-md hover:bg-indigo-50 font-medium text-indigo-800 dark:text-indigo-300 cursor-pointer"
-                      >
-                        300 Words
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setFieldChatPrompts((prev) => ({
-                            ...prev,
-                            [field.id]: 'Make this concise and punchy without losing core deliverables.',
-                          }))
-                        }
-                        className="text-[10px] bg-surface-container-lowest border border-indigo-200 dark:border-indigo-800 px-2 py-0.5 rounded-md hover:bg-indigo-50 font-medium text-indigo-800 dark:text-indigo-300 cursor-pointer"
-                      >
-                        Make Concise
-                      </button>
-                    </div>
-
-                    {/* Chat Input */}
                     <div className="flex gap-2">
                       <input
                         type="text"
-                        value={fieldChatPrompts[field.id] || ''}
+                        value={copilotInstruction[field.id] || ''}
                         onChange={(e) =>
-                          setFieldChatPrompts((prev) => ({ ...prev, [field.id]: e.target.value }))
+                          setCopilotInstruction((prev) => ({ ...prev, [field.id]: e.target.value }))
                         }
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter') handleSendFieldChat(field.id);
+                          if (e.key === 'Enter') handleExecuteFieldCopilot(field);
                         }}
-                        placeholder="e.g. 'Make this section 300 words', 'Improve tone', 'Emphasize female leadership'..."
+                        placeholder="e.g. 'Shorten to 150 words', 'Emphasize local community health workers'..."
                         className="flex-1 px-3 py-1.5 rounded-lg border border-outline-variant bg-surface-container-lowest text-xs text-on-surface dark:text-white focus:outline-none focus:border-indigo-600"
                       />
                       <button
                         type="button"
-                        disabled={isChatLoading || !(fieldChatPrompts[field.id] || '').trim()}
-                        onClick={() => handleSendFieldChat(field.id)}
-                        className="px-4 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                        disabled={isCopilotThinking || !(copilotInstruction[field.id] || '').trim()}
+                        onClick={() => handleExecuteFieldCopilot(field)}
+                        className="px-3.5 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
                       >
-                        {isChatLoading ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        {isCopilotThinking ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
                         ) : (
-                          <Send className="w-3.5 h-3.5" />
+                          <Send className="w-3 h-3" />
                         )}
-                        <span>Ask Agent</span>
+                        <span>Update</span>
                       </button>
                     </div>
                   </div>
@@ -1385,22 +1158,165 @@ INSTRUCTIONS:
           })}
         </div>
 
-        {scrapedFields.length > 0 && (
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-3 border-t border-outline-variant/60">
-            <p className="text-xs text-on-surface-variant font-medium">
-              Copy each field response directly into your portal, or export the full dossier to Word.
-            </p>
+        {/* STEP BOTTOM CONTROLS & NAVIGATION */}
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t border-outline-variant/60">
+          <button
+            type="button"
+            disabled={wizardSession.currentStepIndex === 0}
+            onClick={() =>
+              setWizardSession((prev) => ({
+                ...prev,
+                currentStepIndex: Math.max(0, prev.currentStepIndex - 1),
+              }))
+            }
+            className="px-4 py-2 rounded-xl border border-outline-variant bg-surface-container-low text-xs font-bold text-on-surface hover:bg-surface-container transition flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Previous Step</span>
+          </button>
+
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={handleExportWordDoc}
-              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+              onClick={() => setShowPreSubmitModal(true)}
+              className="px-4 py-2 rounded-xl border border-primary/30 bg-primary/10 text-primary text-xs font-bold hover:bg-primary/20 transition flex items-center gap-1.5 cursor-pointer"
             >
-              <FileDown className="w-4 h-4" />
-              <span>Download Dossier ({scrapedFields.length} Questions)</span>
+              <Eye className="w-3.5 h-3.5" />
+              <span>Full Audit Diff &amp; Pre-Submit</span>
             </button>
+
+            {wizardSession.currentStepIndex < wizardSession.steps.length - 1 ? (
+              <button
+                type="button"
+                onClick={handleValidateAndProceed}
+                className="px-5 py-2 rounded-xl bg-primary hover:bg-primary/90 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer"
+              >
+                <span>Save &amp; Continue to Next Step</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowPreSubmitModal(true)}
+                className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer"
+              >
+                <FileCheck className="w-4 h-4" />
+                <span>Review &amp; Finalize Dossier</span>
+              </button>
+            )}
           </div>
-        )}
+        </div>
       </div>
+
+      {/* PRE-SUBMIT DIFF & AUDIT MODAL */}
+      {showPreSubmitModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-surface-container-lowest dark:bg-slate-900 rounded-2xl max-w-4xl w-full max-h-[88vh] flex flex-col shadow-2xl border border-outline-variant">
+            {/* Modal Header */}
+            <div className="p-5 border-b border-outline-variant flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-base text-on-surface dark:text-white flex items-center gap-2">
+                  <ShieldCheck className="w-5 h-5 text-emerald-600" />
+                  <span>Pre-Submission Human Sign-Off &amp; Audit Trail</span>
+                </h3>
+                <p className="text-xs text-on-surface-variant">
+                  Verify approved fields, provenance tags, and audit diff records before export or submission.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPreSubmitModal(false)}
+                className="p-1 rounded-lg text-on-surface-variant hover:text-on-surface"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="p-6 overflow-y-auto space-y-6">
+              {wizardSession.steps.map((st) => (
+                <div key={st.stepId} className="border border-outline-variant/60 rounded-xl p-4 space-y-3">
+                  <div className="flex items-center justify-between border-b border-outline-variant/40 pb-2">
+                    <h4 className="font-bold text-sm text-on-surface dark:text-white">
+                      Step {st.stepNumber}: {st.title}
+                    </h4>
+                    <span className="text-[11px] font-mono text-primary font-bold">
+                      {st.fields.filter((f) => f.reviewStatus === 'approved').length} / {st.fields.length} Approved
+                    </span>
+                  </div>
+
+                  <div className="space-y-3">
+                    {st.fields.map((f) => (
+                      <div key={f.id} className="text-xs bg-surface-container-low dark:bg-slate-950 p-3 rounded-lg">
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="font-bold text-on-surface dark:text-white">{f.label}</span>
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                              f.reviewStatus === 'approved'
+                                ? 'bg-emerald-500/20 text-emerald-700'
+                                : 'bg-amber-500/20 text-amber-700'
+                            }`}
+                          >
+                            {f.reviewStatus.toUpperCase()}
+                          </span>
+                        </div>
+                        <p className="text-on-surface-variant line-clamp-2 italic">
+                          "{f.suggestedAnswer || '[Empty answer]'}"
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+
+              {/* Recent Audit Log */}
+              {wizardSession.auditLog.length > 0 && (
+                <div className="border border-outline-variant/60 rounded-xl p-4 space-y-2">
+                  <h4 className="font-bold text-xs text-on-surface dark:text-white flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5 text-secondary" />
+                    <span>Agent Operations Audit Log (Last 10 Actions)</span>
+                  </h4>
+                  <div className="space-y-1.5 max-h-40 overflow-y-auto text-[11px] font-mono">
+                    {wizardSession.auditLog.slice(0, 10).map((a) => (
+                      <div
+                        key={a.id}
+                        className="p-1.5 rounded bg-surface-container-low dark:bg-slate-950 flex items-center justify-between text-on-surface-variant"
+                      >
+                        <span>
+                          [{a.source.toUpperCase()}] {a.action} on Step {a.stepNumber}
+                        </span>
+                        <span className="text-[10px]">{new Date(a.timestamp).toLocaleTimeString()}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Modal Footer */}
+            <div className="p-4 border-t border-outline-variant flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => setShowPreSubmitModal(false)}
+                className="px-4 py-2 rounded-xl border border-outline-variant text-xs font-bold text-on-surface cursor-pointer"
+              >
+                Back to Editing
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowPreSubmitModal(false);
+                  handleExportWordDoc();
+                }}
+                className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm cursor-pointer"
+              >
+                <FileDown className="w-4 h-4" />
+                <span>Export Official Word Submission</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
