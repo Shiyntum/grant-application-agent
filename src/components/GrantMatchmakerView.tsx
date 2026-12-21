@@ -45,11 +45,18 @@ import { useTenant } from '../context/TenantContext';
 import { apifyService } from '../services/apifyService';
 import type { GrantCategory, GrantOpportunity, NgoProfile } from '../types';
 
+export type GrantPathway =
+  | 'generator'
+  | 'template-fill'
+  | 'generator2'
+  | 'autofill'
+  | 'prefill-modal';
+
 interface GrantMatchmakerViewProps {
   grants: GrantOpportunity[];
   ngoProfile: NgoProfile;
-  onApplyGrant: (grant: GrantOpportunity) => void;
-  onAutoFillGrant: (grant: GrantOpportunity) => void;
+  onApplyGrant: (grant: GrantOpportunity, pathway?: GrantPathway) => void;
+  onAutoFillGrant: (grant: GrantOpportunity, openCoPilotModal?: boolean) => void;
   onAddDiscoveredGrants: (newGrants: GrantOpportunity[]) => void;
   onUpdateGrant: (updatedGrant: GrantOpportunity) => void;
   onDeleteGrant?: (grantId: string) => void;
@@ -127,7 +134,7 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
 
   const [searchQuery, setSearchQuery] = useState('');
 
- // Auto-initialize Apify Token if set in environment
+  // Auto-initialize Apify Token if set in environment
   useEffect(() => {
     const envToken = (import.meta as any).env?.VITE_APIFY_API_TOKEN;
     if (envToken && !localStorage.getItem('apify_api_token')) {
@@ -350,15 +357,15 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
   const handleLaunchFormAgent = (grant: GrantOpportunity) => {
     localStorage.setItem(
       'draft_funder_rfp_agent',
-      `FUNDER: ${grant.funder}\nGRANT CEILING: $${(grant.amount || 85000).toLocaleString()} USD\nDEADLINE: ${grant.deadline || 'Rolling'}\nPRIORITY SECTOR: ${grant.category}\nOFFICIAL GUIDELINES: ${grant.summary}`
+      `FUNDER: ${grant.funder}\nGRANT CEILING: $${(grant.amount || 85000).toLocaleString()} USD\nDEADLINE: ${grant.deadline || 'Rolling'}\nPRIORITY SECTOR: ${grant.category}\nOFFICIAL GUIDELINES: ${grant.rfpPrompt || grant.summary}`
     );
     localStorage.setItem(
       'draft_seed_brief_agent',
       `Project Proposal for ${grant.title}: Scaled community interventions implemented by ${ngoProfile?.legalName || 'Afoni Children of Hope Foundation'}, directly supporting vulnerable households with verifiable outcomes.`
     );
     setDossierDecisionGrant(null);
-    onApplyGrant(grant);
-    onNotify(`Pre-loaded "${grant.title}" into Grant Form Agent!`);
+    setPrefillDossierGrant(null);
+    onApplyGrant(grant, 'generator');
   };
 
   // Pathway 2: Route to Template Auto-Fill Engine (Budget & LogFrame)
@@ -379,8 +386,7 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
     localStorage.setItem('grant_flow_pinned_grants', JSON.stringify([customSession, ...existing]));
 
     setDossierDecisionGrant(null);
-    onAutoFillGrant(grant);
-    onNotify(`Target budget $${(grant.amount || 85000).toLocaleString()} sent to Template Auto-Fill Engine!`);
+    onApplyGrant(grant, 'template-fill');
   };
 
   // Pathway 3: Route to Full Grant Writer (20-Page Comprehensive Dossier)
@@ -392,7 +398,7 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
         projectTitle: grant.title,
         targetBudget: String(grant.amount || 85000),
         targetDuration: grant.duration || '12-24 Months',
-        donorGuidelines: `FUNDER: ${grant.funder}\nPRIORITY SECTOR: ${grant.category}\nGUIDELINES & CRITERIA: ${grant.summary}`,
+        donorGuidelines: `FUNDER: ${grant.funder}\nPRIORITY SECTOR: ${grant.category}\nGUIDELINES & CRITERIA: ${grant.rfpPrompt || grant.summary}`,
         seedIdea: `Community intervention titled "${grant.title}" addressing urgent developmental deficits through verifiable grassroots relief, sustainable infrastructure, and community empowerment.`,
       };
       localStorage.setItem('real_gemini_grant_agent_v3', JSON.stringify(updatedDraft));
@@ -401,8 +407,14 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
     }
 
     setDossierDecisionGrant(null);
-    onApplyGrant(grant);
-    onNotify(`Locked in "${grant.title}" parameters for Full 20-Page Proposal Writer!`);
+    onApplyGrant(grant, 'generator2');
+  };
+
+  // Pathway 4: Launch Online Form Auto-Fill View from Co-Pilot modal
+  const handleLaunchFullAutoFillView = (grant: GrantOpportunity) => {
+    setDossierDecisionGrant(null);
+    setPrefillDossierGrant(null);
+    onAutoFillGrant(grant, false);
   };
 
   const syncTimeDisplay = useMemo(() => {
@@ -960,15 +972,26 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center justify-between pt-3 border-t border-outline-variant">
-              <button
-                type="button"
-                onClick={() => handleLaunchFormAgent(prefillDossierGrant)}
-                className="px-4 py-2 rounded-lg bg-primary text-white text-xs font-bold hover:bg-primary/90 cursor-pointer inline-flex items-center gap-1.5"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>Write Proposal Dossier</span>
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-outline-variant">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleLaunchFormAgent(prefillDossierGrant)}
+                  className="px-4 py-2 rounded-lg bg-primary text-white text-xs font-bold hover:bg-primary/90 cursor-pointer inline-flex items-center gap-1.5"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Write Proposal Dossier</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleLaunchFullAutoFillView(prefillDossierGrant)}
+                  className="px-4 py-2 rounded-lg bg-amber-600 text-white text-xs font-bold hover:bg-amber-700 cursor-pointer inline-flex items-center gap-1.5"
+                >
+                  <Zap className="w-3.5 h-3.5" />
+                  <span>Full Form Auto-Fill</span>
+                </button>
+              </div>
 
               <button
                 type="button"

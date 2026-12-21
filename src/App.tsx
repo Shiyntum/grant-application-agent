@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { AppShell } from './components/AppShell';
 import { DashboardView } from './components/DashboardView';
-import { GrantMatchmakerView } from './components/GrantMatchmakerView';
+import { GrantMatchmakerView, type GrantPathway } from './components/GrantMatchmakerView';
 import { AiGeneratorView } from './components/AiGeneratorView';
 import { AiGeneratorView2 } from './components/AiGeneratorView2';
 import { AutoFillView } from './components/AutoFillView';
@@ -276,38 +276,47 @@ export default function App() {
     showToast('Restored multi-tenant SaaS baseline.');
   };
 
-  const handleApplyGrant = (grant: GrantOpportunity) => {
+  const syncGrantToWorkspace = (
+    grant: GrantOpportunity,
+    pathway: GrantPathway,
+  ) => {
     const nextProposal = buildProposalFromGrant(grant, activeWorkspace.ngoProfile);
+    const formattedAmount = `$${(Number(grant.amount) || 0).toLocaleString()}`;
 
     try {
       const guidelinesDraft = `FUNDER: ${grant.funder}
-FUNDING AMOUNT: Up to $${(Number(grant.amount) || 0).toLocaleString()} USD
+FUNDING AMOUNT: Up to ${formattedAmount} USD
 DEADLINE: ${grant.deadline || 'Open'}
-PRIORITY DOMAIN: ${grant.focusArea || 'Community Health & Development'}
+PRIORITY DOMAIN: ${grant.focusArea || grant.category || 'Community Health & Development'}
 CRITERIA & INSTRUCTIONS:
-${grant.rfpPrompt || 'Adhere strictly to all character/word limits and ground answers in local verified impact.'}`;
+${grant.rfpPrompt || grant.summary || 'Adhere strictly to all character/word limits and ground answers in local verified impact.'}`;
 
       const seedNarrative =
         nextProposal.executiveSummary ||
         grant.description ||
-        `Comprehensive implementation for ${grant.title} addressing key community benchmarks. Budget request: $${(Number(grant.amount) || 0).toLocaleString()} USD.`;
+        grant.summary ||
+        `Comprehensive implementation for ${grant.title} addressing key community benchmarks. Budget request: ${formattedAmount} USD.`;
 
-      localStorage.setItem('draft_funder_rfp_agent', guidelinesDraft);
-      localStorage.setItem('draft_seed_brief_agent', seedNarrative);
-      localStorage.setItem('draft_comprehensive_idea_agent', seedNarrative);
+      if (pathway === 'generator') {
+        localStorage.setItem('draft_funder_rfp_agent', guidelinesDraft);
+        localStorage.setItem('draft_seed_brief_agent', seedNarrative);
+      }
+      if (pathway !== 'template-fill' && !localStorage.getItem('draft_comprehensive_idea_agent')) {
+        localStorage.setItem('draft_comprehensive_idea_agent', seedNarrative);
+      }
     } catch (e) {
       console.warn('Failed to pre-seed generator storage:', e);
     }
 
     updateActiveWorkspace((prev) => ({
       ...prev,
-      grantPrompt: grant.rfpPrompt,
+      grantPrompt: grant.rfpPrompt || grant.summary,
       activeProposal: nextProposal,
       chatMessages: [
         {
           id: `msg-init-${Date.now()}`,
           role: 'assistant',
-          content: `Loaded "${grant.title}" (${grant.funder}, $${(Number(grant.amount) || 0).toLocaleString()}). Grant Form Agent & Template Auto-Fill ready.`,
+          content: `Loaded "${grant.title}" (${grant.funder}, ${formattedAmount}). Grant Form Agent, Template Auto-Fill, Full 20-Page Writer & Portal Co-Pilot ready.`,
           timestamp: 'Just now',
         },
       ],
@@ -317,51 +326,61 @@ ${grant.rfpPrompt || 'Adhere strictly to all character/word limits and ground an
         portalName: `${grant.funder} — ${grant.title}`,
         confirmationCode: undefined,
         submittedAt: undefined,
+        officerPreFillReady: pathway === 'prefill-modal',
         fields: (prev.autoFillSession.fields || []).map((f) => {
           if (f.id === 'projectTitle') return { ...f, value: grant.title };
-          if (f.id === 'requestedAmount')
-            return { ...f, value: `$${(Number(grant.amount) || 0).toLocaleString()}` };
-          if (f.id === 'executiveSummary')
+          if (f.id === 'requestedAmount') return { ...f, value: formattedAmount };
+          if (f.id === 'executiveSummary') {
             return {
               ...f,
-              value: nextProposal.executiveSummary.split(/\s+/).slice(0, 190).join(' '),
+              value: nextProposal.executiveSummary
+                .split(/\s+/)
+                .slice(0, 190)
+                .join(' '),
             };
+          }
           return f;
         }),
       },
     }));
-
-    setActiveRoute('generator');
-    showToast(`Loaded "${grant.title}" into Grant Application Agent.`);
   };
 
-  const handleAutoFillGrant = (grant: GrantOpportunity) => {
-    const nextProposal = buildProposalFromGrant(grant, activeWorkspace.ngoProfile);
-    updateActiveWorkspace((prev) => ({
-      ...prev,
-      activeProposal: nextProposal,
-      autoFillSession: {
-        ...prev.autoFillSession,
-        formUrl: grant.portalUrl,
-        portalName: `${grant.funder} — ${grant.title}`,
-        confirmationCode: undefined,
-        submittedAt: undefined,
-        officerPreFillReady: false,
-        fields: (prev.autoFillSession.fields || []).map((f) => {
-          if (f.id === 'projectTitle') return { ...f, value: grant.title };
-          if (f.id === 'requestedAmount')
-            return { ...f, value: `$${(Number(grant.amount) || 0).toLocaleString()}` };
-          if (f.id === 'executiveSummary')
-            return {
-              ...f,
-              value: nextProposal.executiveSummary.split(/\s+/).slice(0, 190).join(' '),
-            };
-          return f;
-        }),
-      },
-    }));
-    setActiveRoute('autofill');
-    showToast(`Loaded "${grant.title}" into Online Form Auto-Fill.`);
+  const handleApplyGrant = (
+    grant: GrantOpportunity,
+    pathway: GrantPathway = 'generator',
+  ) => {
+    syncGrantToWorkspace(grant, pathway);
+
+    switch (pathway) {
+      case 'template-fill':
+        setActiveRoute('template-fill');
+        showToast(`Loaded "${grant.title}" into Template Auto-Fill Engine.`);
+        break;
+      case 'generator2':
+        setActiveRoute('generator2');
+        showToast(`Loaded "${grant.title}" into Full 20-Page Grant Writer.`);
+        break;
+      case 'autofill':
+        setActiveRoute('autofill');
+        showToast(`Loaded "${grant.title}" into Online Form Auto-Fill.`);
+        break;
+      case 'prefill-modal':
+        setPreFillModalOpen(true);
+        showToast(`Portal Co-Pilot pre-fill cards ready for "${grant.title}".`);
+        break;
+      case 'generator':
+      default:
+        setActiveRoute('generator');
+        showToast(`Loaded "${grant.title}" into Grant Application Agent.`);
+        break;
+    }
+  };
+
+  const handleAutoFillGrant = (
+    grant: GrantOpportunity,
+    openCoPilotModal = false,
+  ) => {
+    handleApplyGrant(grant, openCoPilotModal ? 'prefill-modal' : 'autofill');
   };
 
   const handleSaveProposal = (proposal: GrantProposal) => {
@@ -624,6 +643,12 @@ ${grant.rfpPrompt || 'Adhere strictly to all character/word limits and ground an
                       grants: (prev.grants || []).map((g) =>
                         g.id === updated.id ? updated : g,
                       ),
+                    }))
+                  }
+                  onDeleteGrant={(grantId) =>
+                    updateActiveWorkspace((prev) => ({
+                      ...prev,
+                      grants: (prev.grants || []).filter((g) => g.id !== grantId),
                     }))
                   }
                   onNotify={showToast}
