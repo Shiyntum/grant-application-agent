@@ -2,6 +2,7 @@
 import React, { useMemo, useState, useEffect, useCallback } from 'react';
 import {
   ArrowRight,
+  BookOpen,
   Check,
   CheckCircle2,
   Clock,
@@ -71,7 +72,6 @@ function getGrantDedupeKey(grant: GrantOpportunity): string {
 function buildUnquotedApplySearchUrl(grant: GrantOpportunity): string {
   const titleClean = cleanGrantTitle(grant.title);
   const funderClean = String(grant.funder || '').replace(/International Donor Agency/i, '').trim();
-  // Unquoted natural keywords so Google matches the official grant/application page directly
   const query = `${funderClean} ${titleClean} apply guidelines`.trim();
   return `https://www.google.com/search?q=${encodeURIComponent(query)}`;
 }
