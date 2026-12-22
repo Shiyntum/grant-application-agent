@@ -12,13 +12,17 @@ import {
   FileText,
   Globe,
   Loader2,
+  MapPin,
   Pencil,
   RefreshCw,
   Search,
+  ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Trash2,
   Wand2,
   X,
+  XCircle,
   Zap,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
@@ -61,8 +65,295 @@ const DEFAULT_PILLARS = [
 const SYNC_INTERVAL_MS = 12 * 60 * 60 * 1000;
 const CACHE_SCHEMA_VERSION = 'v3_direct_links';
 
+// ============================================================================
+// COUNTRY ELIGIBILITY SCREENING ENGINE
+// ============================================================================
+type CountryEligibilityStatus =
+  | 'direct_match'
+  | 'pan_african_global'
+  | 'verify_regional'
+  | 'ineligible';
+
+interface CountryScreeningResult {
+  status: CountryEligibilityStatus;
+  label: string;
+  reason: string;
+  detectedCountries: string[];
+}
+
+interface CountryConfig {
+  code: string;
+  label: string;
+  aliases: string[];
+  homeSubRegions: string[];
+  neighborSubRegions: string[];
+}
+
+const COUNTRY_OPTIONS: CountryConfig[] = [
+  {
+    code: 'Cameroon',
+    label: '🇨🇲 Cameroon (Primary)',
+    aliases: ['cameroon', 'cameroun', 'yaounde', 'yaoundé', 'douala'],
+    homeSubRegions: ['central africa', 'cemac', 'west and central africa', 'west & central africa'],
+    neighborSubRegions: ['west africa'],
+  },
+  {
+    code: 'Nigeria',
+    label: '🇳🇬 Nigeria',
+    aliases: ['nigeria', 'abuja', 'lagos'],
+    homeSubRegions: ['west africa', 'ecowas', 'west and central africa'],
+    neighborSubRegions: ['central africa'],
+  },
+  {
+    code: 'Ghana',
+    label: '🇬🇭 Ghana',
+    aliases: ['ghana', 'accra'],
+    homeSubRegions: ['west africa', 'ecowas', 'west and central africa'],
+    neighborSubRegions: [],
+  },
+  {
+    code: 'Kenya',
+    label: '🇰🇪 Kenya',
+    aliases: ['kenya', 'nairobi'],
+    homeSubRegions: ['east africa', 'eastern africa', 'eac'],
+    neighborSubRegions: ['horn of africa'],
+  },
+  {
+    code: 'Uganda',
+    label: '🇺🇬 Uganda',
+    aliases: ['uganda', 'kampala'],
+    homeSubRegions: ['east africa', 'eastern africa', 'eac'],
+    neighborSubRegions: ['central africa'],
+  },
+  {
+    code: 'Tanzania',
+    label: '🇹🇿 Tanzania',
+    aliases: ['tanzania', 'dar es salaam'],
+    homeSubRegions: ['east africa', 'eastern africa', 'eac', 'southern africa'],
+    neighborSubRegions: [],
+  },
+  {
+    code: 'Rwanda',
+    label: '🇷🇼 Rwanda',
+    aliases: ['rwanda', 'kigali'],
+    homeSubRegions: ['east africa', 'eastern africa', 'eac', 'central africa'],
+    neighborSubRegions: [],
+  },
+  {
+    code: 'Ethiopia',
+    label: '🇪🇹 Ethiopia',
+    aliases: ['ethiopia', 'addis ababa'],
+    homeSubRegions: ['east africa', 'eastern africa', 'horn of africa'],
+    neighborSubRegions: [],
+  },
+  {
+    code: 'Senegal',
+    label: '🇸🇳 Senegal',
+    aliases: ['senegal', 'sénégal', 'dakar'],
+    homeSubRegions: ['west africa', 'ecowas', 'francophone africa', 'sahel'],
+    neighborSubRegions: [],
+  },
+  {
+    code: 'South Africa',
+    label: '🇿🇦 South Africa',
+    aliases: ['south africa', 'johannesburg', 'cape town', 'pretoria'],
+    homeSubRegions: ['southern africa', 'sadc'],
+    neighborSubRegions: [],
+  },
+  {
+    code: 'DR Congo',
+    label: '🇨🇩 DR Congo',
+    aliases: ['dr congo', 'democratic republic of the congo', 'drc', 'kinshasa'],
+    homeSubRegions: ['central africa', 'eac', 'sadc', 'francophone africa'],
+    neighborSubRegions: [],
+  },
+  {
+    code: "Côte d'Ivoire",
+    label: "🇨🇮 Côte d'Ivoire",
+    aliases: ["cote d'ivoire", "côte d'ivoire", 'ivory coast', 'abidjan'],
+    homeSubRegions: ['west africa', 'ecowas', 'francophone africa'],
+    neighborSubRegions: [],
+  },
+  {
+    code: 'Morocco',
+    label: '🇲🇦 Morocco',
+    aliases: ['morocco', 'maroc', 'casablanca', 'rabat'],
+    homeSubRegions: ['north africa', 'mena', 'swana', 'francophone africa'],
+    neighborSubRegions: [],
+  },
+  {
+    code: 'Tunisia',
+    label: '🇹🇳 Tunisia',
+    aliases: ['tunisia', 'tunisie', 'tunis'],
+    homeSubRegions: ['north africa', 'mena', 'swana', 'francophone africa'],
+    neighborSubRegions: [],
+  },
+];
+
+// Specific countries / jurisdictions used to detect single-country or fixed-list restrictions
+const KNOWN_COUNTRY_PATTERNS: { name: string; regex: RegExp }[] = [
+  { name: 'United States', regex: /\b(u\.s\.\s*institutions|united states|u\.s\.\s*based|domestic u\.s\.|american institutions)\b/i },
+  { name: 'Cameroon', regex: /\b(cameroon|cameroun)\b/i },
+  { name: 'Nigeria', regex: /\bnigeria\b/i },
+  { name: 'Ghana', regex: /\bghana\b/i },
+  { name: 'Kenya', regex: /\bkenya\b/i },
+  { name: 'Uganda', regex: /\buganda\b/i },
+  { name: 'Tanzania', regex: /\btanzania\b/i },
+  { name: 'Rwanda', regex: /\brwanda\b/i },
+  { name: 'Ethiopia', regex: /\bethiopia\b/i },
+  { name: 'Senegal', regex: /\b(senegal|sénégal)\b/i },
+  { name: 'South Africa', regex: /\bsouth africa\b/i },
+  { name: 'DR Congo', regex: /\b(dr congo|democratic republic of the congo)\b/i },
+  { name: "Côte d'Ivoire", regex: /\b(cote d'ivoire|côte d'ivoire|ivory coast)\b/i },
+  { name: 'Morocco', regex: /\b(morocco|maroc|casablanca|mission to morocco)\b/i },
+  { name: 'Tunisia', regex: /\b(tunisia|tunisie|tunis|mission to tunisia)\b/i },
+  { name: 'Zambia', regex: /\bzambia\b/i },
+  { name: 'Zimbabwe', regex: /\bzimbabwe\b/i },
+  { name: 'Malawi', regex: /\bmalawi\b/i },
+  { name: 'Botswana', regex: /\bbotswana\b/i },
+  { name: 'Namibia', regex: /\bnamibia\b/i },
+  { name: 'Mozambique', regex: /\bmozambique\b/i },
+  { name: 'Mali', regex: /\bmali\b/i },
+  { name: 'Burkina Faso', regex: /\bburkina faso\b/i },
+  { name: 'Niger', regex: /\bniger\b/i },
+  { name: 'Moldova', regex: /\bmoldova\b/i },
+  { name: 'Sweden', regex: /\bsweden\b/i },
+  { name: 'Thailand', regex: /\bthailand\b/i },
+  { name: 'Ukraine', regex: /\bukraine\b/i },
+  { name: 'India', regex: /\bindia\b/i },
+  { name: 'Bangladesh', regex: /\bbangladesh\b/i },
+  { name: 'United Kingdom', regex: /\b(united kingdom|uk-registered)\b/i },
+];
+
+function screenGrantCountryEligibility(
+  grant: GrantOpportunity,
+  targetCountry: string
+): CountryScreeningResult {
+  if (!targetCountry || targetCountry === 'All') {
+    return {
+      status: 'pan_african_global',
+      label: 'All Scopes',
+      reason: 'Country screening set to All Scopes',
+      detectedCountries: [],
+    };
+  }
+
+  const config =
+    COUNTRY_OPTIONS.find((c) => c.code === targetCountry) || {
+      code: targetCountry,
+      label: targetCountry,
+      aliases: [targetCountry.toLowerCase()],
+      homeSubRegions: [],
+      neighborSubRegions: [],
+    };
+
+  const criteriaText = (grant.eligibilityCriteria || [])
+    .map((c) => `${c.criterion} ${c.evidence}`)
+    .join(' ');
+  const fullText = `${grant.title} ${grant.funder} ${grant.summary} ${grant.rfpPrompt || ''} ${criteriaText}`;
+  const lower = fullText.toLowerCase();
+
+  const detectedCountries = KNOWN_COUNTRY_PATTERNS.filter((p) =>
+    p.regex.test(fullText)
+  ).map((p) => p.name);
+
+  // 1. Direct match on the user's selected country
+  if (config.aliases.some((alias) => lower.includes(alias))) {
+    return {
+      status: 'direct_match',
+      label: `Eligible: ${config.code}`,
+      reason: `Explicitly lists ${config.code}`,
+      detectedCountries,
+    };
+  }
+
+  const hasOtherCountries = detectedCountries.some((c) => c !== config.code);
+  const allowsOtherAfricanCountries =
+    /\b(other african countries|across africa|all african|pan-african|sub-saharan africa|global|worldwide|developing countries|underserved regions)\b/i.test(
+      fullText
+    );
+  const hasExclusiveRestrictionCue =
+    /\b(only|listed countries|based in the|open only to|open in|u\.s\. mission to|u\.s\. institutions|network of u\.s\.|not answered)\b/i.test(
+      fullText
+    );
+
+  // 2. Explicit exclusion / fixed country list not containing targetCountry
+  if (hasOtherCountries && (hasExclusiveRestrictionCue || !allowsOtherAfricanCountries)) {
+    const listed = detectedCountries.filter((c) => c !== config.code).slice(0, 4).join(', ');
+    return {
+      status: 'ineligible',
+      label: `Restricted: ${listed}`,
+      reason: `Targeted to ${listed} (excludes ${config.code})`,
+      detectedCountries,
+    };
+  }
+
+  // 3. Home sub-region match (e.g., Central Africa / CEMAC for Cameroon)
+  if (config.homeSubRegions.some((r) => lower.includes(r))) {
+    return {
+      status: 'direct_match',
+      label: `Eligible: ${config.code} (Regional)`,
+      reason: `Covers ${config.code}'s sub-region`,
+      detectedCountries,
+    };
+  }
+
+  // 4. Other sub-regions explicitly limiting scope (e.g. East Africa / SWANA only)
+  const allOtherSubRegions = [
+    'east africa',
+    'eastern africa',
+    'west africa',
+    'southern africa',
+    'north africa',
+    'swana',
+    'mena',
+  ].filter((r) => !config.homeSubRegions.includes(r));
+
+  const matchedOtherSubRegion = allOtherSubRegions.find((r) => lower.includes(r));
+  if (matchedOtherSubRegion) {
+    if (
+      config.neighborSubRegions.includes(matchedOtherSubRegion) ||
+      allowsOtherAfricanCountries
+    ) {
+      return {
+        status: 'verify_regional',
+        label: `Verify Regional Fit`,
+        reason: `Focuses on ${matchedOtherSubRegion}; check if ${config.code} qualifies`,
+        detectedCountries,
+      };
+    }
+    return {
+      status: 'ineligible',
+      label: `Region: ${matchedOtherSubRegion}`,
+      reason: `Restricted to ${matchedOtherSubRegion} (outside ${config.code})`,
+      detectedCountries,
+    };
+  }
+
+  // 5. Pan-African or Global open scope
+  if (
+    allowsOtherAfricanCountries ||
+    /\b(african|africa|international|developing regions|global)\b/i.test(fullText)
+  ) {
+    return {
+      status: 'pan_african_global',
+      label: 'Eligible: Africa / Global',
+      reason: `Pan-African / Global call open to ${config.code}`,
+      detectedCountries,
+    };
+  }
+
+  // 6. Default: No country restriction detected — verify on donor link
+  return {
+    status: 'verify_regional',
+    label: 'Verify Country Scope',
+    reason: `No explicit country restriction found; verify ${config.code} eligibility on link`,
+    detectedCountries,
+  };
+}
+
 function getGrantCategoryLabel(grant: GrantOpportunity): string {
-  return grant.category || grant.categories?.[0] || 'Foundation';
+  return (grant as any).category || grant.categories?.[0] || 'Foundation';
 }
 
 function getGrantDedupeKey(grant: GrantOpportunity): string {
@@ -225,7 +516,8 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
   });
 
   const [activePillar, setActivePillar] = useState<string>('All');
-  const [selectedCountry, setSelectedCountry] = useState<string>('All');
+  const [selectedCountry, setSelectedCountry] = useState<string>('Cameroon');
+  const [showIneligibleCountries, setShowIneligibleCountries] = useState<boolean>(false);
   const [deadlineFilter] = useState<'all' | 'active' | 'urgent30' | 'quarter90'>('active');
   const [sortBy, setSortBy] = useState<'score' | 'deadline' | 'amount'>('score');
 
@@ -374,16 +666,18 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
     return activeGrants;
   }, [localCustomGrants, grants]);
 
-  // Filtering Logic
-  const filteredGrants = useMemo(() => {
+  // Pre-screened + Filtered Grants with Country Screening Stats
+  const { screenedGrants, eligibleCount, screenedOutCount } = useMemo(() => {
     const q = String(searchQuery || '').trim().toLowerCase();
+    let eligible = 0;
+    let screenedOut = 0;
 
-    const result = allAvailableGrants.filter((grant) => {
+    const baseMatched = allAvailableGrants.filter((grant) => {
       if (!grant) return false;
       if (deletedIds.includes(grant.id)) return false;
 
       const daysLeft = grant.daysLeft ?? 45;
-      const text = `${grant.title} ${grant.funder} ${grant.summary} ${grant.category || ''} ${grant.categories?.join(' ') || ''}`.toLowerCase();
+      const text = `${grant.title} ${grant.funder} ${grant.summary} ${getGrantCategoryLabel(grant)} ${grant.categories?.join(' ') || ''}`.toLowerCase();
 
       if (activePillar !== 'All') {
         const pillarWords = activePillar.toLowerCase().split(/[\s&/(),]+/);
@@ -393,16 +687,6 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
 
       if (deadlineFilter === 'urgent30' && daysLeft > 30) return false;
       if (deadlineFilter === 'quarter90' && daysLeft > 90) return false;
-
-      if (selectedCountry === 'Cameroon') {
-        const isCam =
-          text.includes('cameroon') ||
-          text.includes('central africa') ||
-          text.includes('africa') ||
-          text.includes('global') ||
-          text.includes('worldwide');
-        if (!isCam) return false;
-      }
 
       if (q) {
         const matches =
@@ -415,12 +699,57 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
       return true;
     });
 
-    return result.sort((a, b) => {
-      if (sortBy === 'deadline') return (a.daysLeft ?? 999) - (b.daysLeft ?? 999);
-      if (sortBy === 'amount') return (Number(b.amount) || 0) - (Number(a.amount) || 0);
-      return (b.matchScore ?? 0) - (a.matchScore ?? 0);
+    const withScreening = baseMatched
+      .map((grant) => ({
+        grant,
+        screening: screenGrantCountryEligibility(grant, selectedCountry),
+      }))
+      .filter(({ screening }) => {
+        if (screening.status === 'ineligible') {
+          screenedOut++;
+          return showIneligibleCountries;
+        }
+        eligible++;
+        return true;
+      });
+
+    // Prioritize direct country match before general Pan-African/verify when sorting by score
+    const statusPriority: Record<CountryEligibilityStatus, number> = {
+      direct_match: 3,
+      pan_african_global: 2,
+      verify_regional: 1,
+      ineligible: 0,
+    };
+
+    withScreening.sort((a, b) => {
+      if (sortBy === 'deadline') {
+        return (a.grant.daysLeft ?? 999) - (b.grant.daysLeft ?? 999);
+      }
+      if (sortBy === 'amount') {
+        return (Number(b.grant.amount) || 0) - (Number(a.grant.amount) || 0);
+      }
+      if (selectedCountry !== 'All') {
+        const diff = statusPriority[b.screening.status] - statusPriority[a.screening.status];
+        if (diff !== 0) return diff;
+      }
+      return (b.grant.matchScore ?? 0) - (a.grant.matchScore ?? 0);
     });
-  }, [allAvailableGrants, deletedIds, searchQuery, activePillar, selectedCountry, deadlineFilter, sortBy]);
+
+    return {
+      screenedGrants: withScreening,
+      eligibleCount: eligible,
+      screenedOutCount: screenedOut,
+    };
+  }, [
+    allAvailableGrants,
+    deletedIds,
+    searchQuery,
+    activePillar,
+    selectedCountry,
+    showIneligibleCountries,
+    deadlineFilter,
+    sortBy,
+  ]);
 
   const handleDeleteGrant = (id: string, title: string) => {
     if (confirm(`Remove "${title}" from your board?`)) {
@@ -574,6 +903,9 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
   const modalIsAggregator = dossierDecisionGrant
     ? isHomepageOrAggregatorUrl(modalCleanUrl)
     : false;
+  const modalCountryScreening = dossierDecisionGrant
+    ? screenGrantCountryEligibility(dossierDecisionGrant, selectedCountry)
+    : null;
 
   return (
     <div className="max-w-7xl mx-auto space-y-6">
@@ -584,7 +916,7 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
             {t('navMatchmaker')}
           </h1>
           <p className="text-[13px] text-on-surface-variant dark:text-slate-300 mt-0.5">
-            Direct grant calls &amp; sanitized RFP links &bull; Homepages &amp; expired calls auto-purged.
+            Direct grant calls &amp; country eligibility screening &bull; Homepages &amp; expired calls auto-purged.
           </p>
         </div>
 
@@ -614,7 +946,7 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
         </div>
       </div>
 
-      {/* FILTER & SEARCH STRIP */}
+      {/* FILTER, SEARCH & COUNTRY ELIGIBILITY SCREENING STRIP */}
       <section className="bg-surface-container-lowest dark:bg-slate-900 border border-outline-variant rounded-xl p-4 space-y-3 shadow-xs">
         <div className="relative">
           <Search className="w-4 h-4 text-on-surface-variant absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -647,16 +979,21 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
           </div>
 
           <div>
-            <label className="block text-[10px] font-bold uppercase text-on-surface-variant mb-1">
-              Country Scope
+            <label className="block text-[10px] font-bold uppercase text-on-surface-variant mb-1 flex items-center gap-1">
+              <MapPin className="w-3 h-3 text-primary" />
+              <span>Screen Eligibility by Country</span>
             </label>
             <select
               value={selectedCountry}
               onChange={(e) => setSelectedCountry(e.target.value)}
               className="w-full px-2.5 py-1.5 rounded-lg border border-outline-variant bg-surface-container-low text-xs font-semibold cursor-pointer text-primary"
             >
-              <option value="All">All African &amp; Global Scopes</option>
-              <option value="Cameroon">🇨🇲 Cameroon (Primary)</option>
+              <option value="All">All Countries (No Country Screening)</option>
+              {COUNTRY_OPTIONS.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.label}
+                </option>
+              ))}
             </select>
           </div>
 
@@ -675,12 +1012,44 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
             </select>
           </div>
         </div>
+
+        {/* Country Eligibility Screening Status Strip */}
+        {selectedCountry !== 'All' && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-outline-variant/60 text-xs">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 font-semibold border border-emerald-500/20">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>
+                  Screened for <strong>{selectedCountry}</strong>: {eligibleCount} Eligible
+                </span>
+              </span>
+              {screenedOutCount > 0 && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-500/10 text-rose-700 dark:text-rose-300 font-medium border border-rose-500/20">
+                  <XCircle className="w-3.5 h-3.5" />
+                  <span>{screenedOutCount} Screened Out (Restricted to other countries)</span>
+                </span>
+              )}
+            </div>
+
+            {screenedOutCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowIneligibleCountries((v) => !v)}
+                className="text-[11px] font-bold text-primary hover:underline cursor-pointer"
+              >
+                {showIneligibleCountries
+                  ? 'Hide Screened Out Grants'
+                  : `Show ${screenedOutCount} Screened Out`}
+              </button>
+            )}
+          </div>
+        )}
       </section>
 
       {/* ACTIVE GRANTS GRID */}
-      {filteredGrants.length > 0 ? (
+      {screenedGrants.length > 0 ? (
         <section className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 items-start">
-          {filteredGrants.map((grant) => {
+          {screenedGrants.map(({ grant, screening }) => {
             const isUrgent = (grant.daysLeft ?? 999) <= 30;
             const cleanUrl = sanitizeGrantUrl(grant.portalUrl);
             const isAggregatorLink = isHomepageOrAggregatorUrl(cleanUrl);
@@ -688,17 +1057,44 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
             return (
               <article
                 key={grant.id}
-                className="bg-surface-container-lowest dark:bg-slate-900 border border-outline-variant dark:border-slate-800 rounded-xl p-5 flex flex-col justify-between gap-4 hover:border-primary/50 shadow-xs transition-all relative group cursor-pointer"
+                className={`bg-surface-container-lowest dark:bg-slate-900 border rounded-xl p-5 flex flex-col justify-between gap-4 shadow-xs transition-all relative group cursor-pointer ${
+                  screening.status === 'ineligible'
+                    ? 'border-rose-500/40 opacity-80 hover:border-rose-500'
+                    : 'border-outline-variant dark:border-slate-800 hover:border-primary/50'
+                }`}
                 onClick={() => setDossierDecisionGrant(grant)}
               >
                 <div className="space-y-3">
-                  {/* Badges & Urgency */}
+                  {/* Badges & Country Eligibility */}
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-surface-container-low text-primary">
                         {getGrantCategoryLabel(grant)}
                       </span>
-                      {isAggregatorLink ? (
+
+                      {selectedCountry !== 'All' ? (
+                        <span
+                          title={screening.reason}
+                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded border inline-flex items-center gap-1 ${
+                            screening.status === 'direct_match'
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/25'
+                              : screening.status === 'pan_african_global'
+                              ? 'bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-500/25'
+                              : screening.status === 'verify_regional'
+                              ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/25'
+                              : 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/25'
+                          }`}
+                        >
+                          {screening.status === 'ineligible' ? (
+                            <XCircle className="w-2.5 h-2.5 shrink-0" />
+                          ) : screening.status === 'verify_regional' ? (
+                            <ShieldAlert className="w-2.5 h-2.5 shrink-0" />
+                          ) : (
+                            <ShieldCheck className="w-2.5 h-2.5 shrink-0" />
+                          )}
+                          <span>{screening.label}</span>
+                        </span>
+                      ) : isAggregatorLink ? (
                         <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/20">
                           📋 Grant Summary Page
                         </span>
@@ -733,6 +1129,13 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
                   <p className="text-xs text-on-surface-variant line-clamp-3 leading-relaxed">
                     {grant.summary}
                   </p>
+
+                  {selectedCountry !== 'All' && (
+                    <p className="text-[11px] text-on-surface-variant/90 flex items-center gap-1">
+                      <MapPin className="w-3 h-3 text-primary shrink-0" />
+                      <span className="truncate">{screening.reason}</span>
+                    </p>
+                  )}
 
                   {cleanUrl && (
                     <a
@@ -772,7 +1175,7 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
                     </div>
                   </div>
 
-                  {/* TWO-BUTTON WORKFLOW: 1. Study Link (Always opens real grant URL) | 2. Apply */}
+                  {/* TWO-BUTTON WORKFLOW: 1. Study Link | 2. Apply */}
                   <div className="grid grid-cols-2 gap-2">
                     <a
                       href={cleanUrl || buildUnquotedApplySearchUrl(grant)}
@@ -800,8 +1203,19 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
           })}
         </section>
       ) : (
-        <div className="p-12 text-center text-on-surface-variant text-sm bg-surface-container-lowest dark:bg-slate-900 rounded-xl border border-outline-variant">
-          No matching active grants found. Click <strong>Force Sync</strong> to fetch the latest direct grant calls.
+        <div className="p-12 text-center text-on-surface-variant text-sm bg-surface-container-lowest dark:bg-slate-900 rounded-xl border border-outline-variant space-y-2">
+          <p>
+            No matching grants passed screening for <strong>{selectedCountry}</strong>.
+          </p>
+          {selectedCountry !== 'All' && (
+            <button
+              type="button"
+              onClick={() => setSelectedCountry('All')}
+              className="px-4 py-1.5 rounded-lg border border-outline-variant text-xs font-bold text-primary hover:bg-surface-container cursor-pointer"
+            >
+              Switch Country Scope to All Countries
+            </button>
+          )}
         </div>
       )}
 
@@ -818,9 +1232,19 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
                   <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-primary/10 text-primary uppercase">
                     {getGrantCategoryLabel(dossierDecisionGrant)}
                   </span>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-500/15 text-blue-700 dark:text-blue-300">
-                    🌍 African NGO Verified
-                  </span>
+                  {modalCountryScreening && (
+                    <span
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded ${
+                        modalCountryScreening.status === 'ineligible'
+                          ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                          : modalCountryScreening.status === 'verify_regional'
+                          ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                          : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      }`}
+                    >
+                      {modalCountryScreening.label}
+                    </span>
+                  )}
                   <span className="text-xs font-black text-secondary">
                     {dossierDecisionGrant.matchScore ?? 96}% Institutional Match
                   </span>
@@ -855,11 +1279,25 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
                 </span>
               </div>
               <div>
-                <span className="text-[10px] uppercase font-bold text-on-surface-variant block">Eligibility</span>
-                <span className="font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>Verified Eligible</span>
+                <span className="text-[10px] uppercase font-bold text-on-surface-variant block">
+                  {selectedCountry === 'All' ? 'Eligibility' : `${selectedCountry} Eligibility`}
                 </span>
+                {modalCountryScreening?.status === 'ineligible' ? (
+                  <span className="font-bold text-rose-600 dark:text-rose-400 flex items-center gap-1">
+                    <XCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{modalCountryScreening.label}</span>
+                  </span>
+                ) : modalCountryScreening?.status === 'verify_regional' ? (
+                  <span className="font-bold text-amber-600 dark:text-amber-400 flex items-center gap-1">
+                    <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                    <span>Verify Region</span>
+                  </span>
+                ) : (
+                  <span className="font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>Verified Eligible</span>
+                  </span>
+                )}
               </div>
               <div>
                 <span className="text-[10px] uppercase font-bold text-on-surface-variant block">Link Status</span>
@@ -868,6 +1306,23 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
                 </span>
               </div>
             </div>
+
+            {modalCountryScreening && selectedCountry !== 'All' && (
+              <div
+                className={`px-3.5 py-2.5 rounded-xl border text-xs flex items-center gap-2 ${
+                  modalCountryScreening.status === 'ineligible'
+                    ? 'bg-rose-500/10 border-rose-500/25 text-rose-700 dark:text-rose-300'
+                    : modalCountryScreening.status === 'verify_regional'
+                    ? 'bg-amber-500/10 border-amber-500/25 text-amber-700 dark:text-amber-300'
+                    : 'bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300'
+                }`}
+              >
+                <MapPin className="w-4 h-4 shrink-0" />
+                <span>
+                  <strong>Country Screening ({selectedCountry}):</strong> {modalCountryScreening.reason}
+                </span>
+              </div>
+            )}
 
             {/* STEP 1: STUDY CONDITIONS & DIRECT APPLICATION LINK */}
             <div className="p-4 rounded-xl bg-primary/5 dark:bg-primary/10 border border-primary/25 space-y-3">
