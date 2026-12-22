@@ -11,6 +11,7 @@ import {
   ChevronRight,
   Database,
   FilePenLine,
+  FileSpreadsheet,
   Globe,
   LayoutDashboard,
   LogOut,
@@ -58,7 +59,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [logoClicks, setLogoClicks] = useState(0);
 
-  // Full Navigation List including AI Generator 2 (Full Grant Writer)
+  // Full Navigation List including AI Generator 2 & Template Auto-Fill
   const navItems: {
     id: AppRoute;
     label: string;
@@ -68,6 +69,7 @@ export const AppShell: React.FC<AppShellProps> = ({
     { id: 'matchmaker', label: t('navMatchmaker'), icon: Search },
     { id: 'generator', label: t('navGenerator'), icon: FilePenLine },
     { id: 'generator2', label: 'Full Grant Writer (20-Page)', icon: Sparkles },
+    { id: 'template-fill', label: 'Template Auto-Fill', icon: FileSpreadsheet },
     { id: 'tracker', label: 'Grant Tracker', icon: CheckSquare },
     { id: 'database', label: t('navDatabase'), icon: Database },
     { id: 'team', label: t('navTeam'), icon: Users },
