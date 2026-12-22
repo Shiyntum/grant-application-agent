@@ -1,49 +1,28 @@
 // src/components/GrantMatchmakerView.tsx
 import React, { useMemo, useState, useEffect, useCallback } from 'react';
 import {
-  AlertTriangle,
   ArrowRight,
-  BadgeCheck,
-  Banknote,
   BookOpen,
-  Bookmark,
-  CalendarDays,
   Check,
-  CheckCheck,
   CheckCircle2,
-  ChevronDown,
   Clock,
-  Compass,
   Copy,
   ExternalLink,
-  Eye,
   FileSpreadsheet,
   FileText,
   Globe,
-  Layers,
-  Lightbulb,
-  Link2,
   Loader2,
-  MapPin,
-  Plus,
   RefreshCw,
-  RotateCcw,
   Search,
-  SearchX,
-  SlidersHorizontal,
   Sparkles,
-  Table as TableIcon,
-  Tag,
   Trash2,
-  Wand2,
   X,
-  XCircle,
   Zap,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { useTenant } from '../context/TenantContext';
 import { apifyService } from '../services/apifyService';
-import type { GrantCategory, GrantOpportunity, NgoProfile } from '../types';
+import type { GrantOpportunity, NgoProfile } from '../types';
 
 export type GrantPathway =
   | 'generator'
@@ -72,6 +51,62 @@ const DEFAULT_PILLARS = [
 ];
 
 const SYNC_INTERVAL_MS = 12 * 60 * 60 * 1000;
+
+function normalizePortalUrl(url?: string): string {
+  const trimmed = (url || '').trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return `https://${trimmed}`;
+}
+
+function detectRecommendedPathway(
+  grant: GrantOpportunity
+): 'generator' | 'template-fill' | 'generator2' | 'prefill-modal' {
+  const text = `${grant.title} ${grant.summary} ${grant.rfpPrompt || ''} ${grant.portalUrl || ''}`.toLowerCase();
+
+  if (
+    text.includes('excel') ||
+    text.includes('logframe') ||
+    text.includes('logical framework') ||
+    text.includes('budget template') ||
+    text.includes('spreadsheet')
+  ) {
+    return 'template-fill';
+  }
+
+  if (
+    text.includes('full proposal') ||
+    text.includes('20-page') ||
+    text.includes('technical proposal') ||
+    text.includes('usaid') ||
+    text.includes('horizon') ||
+    text.includes('european commission') ||
+    text.includes('un ') ||
+    text.includes('undp')
+  ) {
+    return 'generator2';
+  }
+
+  if (
+    text.includes('forms.gle') ||
+    text.includes('docs.google.com/forms') ||
+    text.includes('submittable') ||
+    text.includes('typeform') ||
+    text.includes('online form') ||
+    text.includes('word limit') ||
+    text.includes('motivational letter') ||
+    text.includes('letter of inquiry') ||
+    text.includes('concept note')
+  ) {
+    return 'generator';
+  }
+
+  if (grant.portalUrl) {
+    return 'generator';
+  }
+
+  return 'generator2';
+}
 
 function cleanAndFilterExpiredGrants(grantsList: GrantOpportunity[]): {
   activeGrants: GrantOpportunity[];
@@ -125,11 +160,10 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
   onApplyGrant,
   onAutoFillGrant,
   onAddDiscoveredGrants,
-  onUpdateGrant,
   onDeleteGrant,
   onNotify,
 }) => {
-  const { language, t } = useLanguage();
+  const { t } = useLanguage();
   const { incrementAiUsage } = useTenant();
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -153,7 +187,7 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
 
   const [activePillar, setActivePillar] = useState<string>('All');
   const [selectedCountry, setSelectedCountry] = useState<string>('All');
-  const [deadlineFilter, setDeadlineFilter] = useState<'all' | 'active' | 'urgent30' | 'quarter90'>('active');
+  const [deadlineFilter] = useState<'all' | 'active' | 'urgent30' | 'quarter90'>('active');
   const [sortBy, setSortBy] = useState<'score' | 'deadline' | 'amount'>('score');
 
   // Load and clean stored grants
@@ -181,7 +215,6 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
   });
 
   const [isSyncingApify, setIsSyncingApify] = useState(false);
-  const [syncStatusText, setSyncStatusText] = useState('');
 
   // Modals
   const [dossierDecisionGrant, setDossierDecisionGrant] = useState<GrantOpportunity | null>(null);
@@ -194,7 +227,6 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
   const runApifyGrantsSync = useCallback(
     async (isBackground: boolean = false) => {
       setIsSyncingApify(true);
-      setSyncStatusText('Checking Apify African crawler feed...');
 
       const geminiKey = (
         localStorage.getItem('gemini_api_key_custom') ||
@@ -211,7 +243,6 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
         const discoveredGrants: GrantOpportunity[] = [];
 
         for (let i = 0; i < rawItems.length; i++) {
-          setSyncStatusText(`Analyzing grant ${i + 1} of ${rawItems.length}...`);
           try {
             const grant = await apifyService.synthesizeGrant(
               rawItems[i],
@@ -253,7 +284,6 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
         }
       } finally {
         setIsSyncingApify(false);
-        setSyncStatusText('');
       }
     },
     [ngoProfile, onAddDiscoveredGrants, onNotify, incrementAiUsage]
@@ -349,6 +379,18 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
     setTimeout(() => setCopiedField(null), 2000);
   };
 
+  // Button 1 handler: Open official application link to study conditions & format
+  const handleStudyRequirements = (grant: GrantOpportunity) => {
+    const safeUrl = normalizePortalUrl(grant.portalUrl);
+    if (safeUrl) {
+      window.open(safeUrl, '_blank', 'noopener,noreferrer');
+      onNotify(`Opened official link for "${grant.title}". Review required format, then click Apply.`);
+    } else {
+      setDossierDecisionGrant(grant);
+      onNotify('No external URL listed for this call — showing full brief instead.', true);
+    }
+  };
+
   // =========================================================================
   // STRATEGIC PATHWAY DISPATCHERS (Pre-loads data into target agent view)
   // =========================================================================
@@ -424,6 +466,10 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
     if (hours === 1) return '1 hour ago';
     return `${hours} hours ago`;
   }, [lastSyncTime]);
+
+  const recommendedPathway = dossierDecisionGrant
+    ? detectRecommendedPathway(dossierDecisionGrant)
+    : null;
 
   return (
     <div className="max-w-7xl mx-auto space-y-6">
@@ -532,6 +578,7 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
         <section className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 items-start">
           {filteredGrants.map((grant) => {
             const isUrgent = (grant.daysLeft ?? 999) <= 30;
+            const safeUrl = normalizePortalUrl(grant.portalUrl);
 
             return (
               <article
@@ -576,9 +623,9 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
                     {grant.summary}
                   </p>
 
-                  {grant.portalUrl && (
+                  {safeUrl && (
                     <a
-                      href={grant.portalUrl}
+                      href={safeUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={(e) => e.stopPropagation()}
@@ -614,25 +661,37 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
                     </div>
                   </div>
 
-                  {/* ACTIONS: OPENS THE EXECUTIVE BRIEF & DECISION HUB */}
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setDossierDecisionGrant(grant)}
-                      className="flex-1 py-2 px-3 rounded-lg bg-primary text-white text-xs font-bold hover:bg-primary/90 transition shadow-xs flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <Sparkles className="w-3.5 h-3.5" />
-                      <span>Review &amp; Choose Application Pathway</span>
-                    </button>
+                  {/* TWO-BUTTON WORKFLOW: 1. Study Requirements (Official Link) | 2. Apply (Choose Pathway) */}
+                  <div className="grid grid-cols-2 gap-2">
+                    {safeUrl ? (
+                      <a
+                        href={safeUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title="Open donor's official page to study conditions & required application format"
+                        className="py-2 px-3 rounded-lg border border-outline-variant bg-surface-container-low dark:bg-slate-800 text-on-surface dark:text-white text-xs font-bold hover:border-primary hover:text-primary transition flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                        <span>Study Link</span>
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => handleStudyRequirements(grant)}
+                        className="py-2 px-3 rounded-lg border border-outline-variant bg-surface-container-low dark:bg-slate-800 text-on-surface dark:text-white text-xs font-bold hover:border-primary hover:text-primary transition flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                        <span>Conditions</span>
+                      </button>
+                    )}
 
                     <button
                       type="button"
-                      title="Open Application Portal & Auto-Fill Fields"
-                      onClick={() => setPrefillDossierGrant(grant)}
-                      className="p-2 rounded-lg border border-primary/30 bg-primary/10 text-primary hover:bg-primary/20 transition shrink-0 cursor-pointer flex items-center gap-1 text-xs font-bold"
+                      onClick={() => setDossierDecisionGrant(grant)}
+                      className="py-2 px-3 rounded-lg bg-primary text-white text-xs font-bold hover:bg-primary/90 transition shadow-xs flex items-center justify-center gap-1.5 cursor-pointer"
                     >
-                      <Globe className="w-4 h-4" />
-                      <span className="hidden sm:inline">Pre-Fill</span>
+                      <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                      <span>Apply</span>
                     </button>
                   </div>
                 </div>
@@ -650,8 +709,8 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
           MODAL 1: EXECUTIVE OPPORTUNITY BRIEF & 4-PATHWAY DECISION HUB
          ========================================================================= */}
       {dossierDecisionGrant && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-surface-container-lowest dark:bg-slate-900 rounded-2xl max-w-4xl w-full p-6 shadow-2xl border border-outline-variant space-y-6 my-8">
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-surface-container-lowest dark:bg-slate-900 rounded-2xl max-w-4xl w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl border border-outline-variant space-y-5">
             {/* Brief Header */}
             <div className="flex items-start justify-between border-b border-outline-variant pb-4">
               <div className="space-y-1 max-w-2xl">
@@ -704,9 +763,9 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
               </div>
               <div>
                 <span className="text-[10px] uppercase font-bold text-on-surface-variant block">Official Call</span>
-                {dossierDecisionGrant.portalUrl ? (
+                {normalizePortalUrl(dossierDecisionGrant.portalUrl) ? (
                   <a
-                    href={dossierDecisionGrant.portalUrl}
+                    href={normalizePortalUrl(dossierDecisionGrant.portalUrl)}
                     target="_blank"
                     rel="noreferrer"
                     className="text-primary font-bold inline-flex items-center gap-1 hover:underline truncate"
@@ -720,6 +779,34 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
               </div>
             </div>
 
+            {/* STEP 1: STUDY CONDITIONS & OFFICIAL APPLICATION LINK */}
+            <div className="p-4 rounded-xl bg-primary/5 dark:bg-primary/10 border border-primary/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-primary text-white">
+                    Step 1
+                  </span>
+                  <h4 className="font-bold text-xs sm:text-sm text-on-surface dark:text-white">
+                    Study Conditions &amp; Required Application Format
+                  </h4>
+                </div>
+                <p className="text-[11px] text-on-surface-variant leading-relaxed">
+                  Open the donor's official page first to verify eligibility rules and see whether they ask for an online form, Excel template, or full proposal document.
+                </p>
+              </div>
+              {normalizePortalUrl(dossierDecisionGrant.portalUrl) && (
+                <a
+                  href={normalizePortalUrl(dossierDecisionGrant.portalUrl)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="shrink-0 px-4 py-2.5 rounded-lg bg-surface-container-lowest dark:bg-slate-900 border border-primary text-primary text-xs font-bold hover:bg-primary hover:text-white transition inline-flex items-center justify-center gap-1.5 shadow-xs"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Open Application Link</span>
+                </a>
+              )}
+            </div>
+
             {/* Donor Scraped Summary & Intelligence */}
             <div className="space-y-2 text-xs">
               <h4 className="font-bold uppercase tracking-wider text-on-surface-variant">
@@ -730,15 +817,20 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
               </div>
             </div>
 
-            {/* THE 4 STRATEGIC APPLICATION PATHWAYS */}
+            {/* STEP 2: THE 4 STRATEGIC APPLICATION PATHWAYS */}
             <div className="space-y-3 pt-2 border-t border-outline-variant/60">
               <div className="flex items-center justify-between">
                 <div>
-                  <h3 className="font-bold text-sm text-on-surface dark:text-white">
-                    Select Your Application Pathway
-                  </h3>
-                  <p className="text-xs text-on-surface-variant">
-                    How does this donor expect your submission? Choose the appropriate execution agent:
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-secondary/15 text-secondary">
+                      Step 2
+                    </span>
+                    <h3 className="font-bold text-sm text-on-surface dark:text-white">
+                      Choose Your Application Pathway
+                    </h3>
+                  </div>
+                  <p className="text-xs text-on-surface-variant mt-0.5">
+                    Based on the donor requirements you reviewed in Step 1, launch the matching execution agent:
                   </p>
                 </div>
               </div>
@@ -747,20 +839,31 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
                 {/* Pathway 1: Form Questions */}
                 <div
                   onClick={() => handleLaunchFormAgent(dossierDecisionGrant)}
-                  className="p-4 rounded-xl border border-outline-variant hover:border-primary bg-surface-container-low dark:bg-slate-950 flex flex-col justify-between space-y-3 cursor-pointer group transition-all shadow-xs hover:shadow-md"
+                  className={`p-4 rounded-xl border bg-surface-container-low dark:bg-slate-950 flex flex-col justify-between space-y-3 cursor-pointer group transition-all shadow-xs hover:shadow-md ${
+                    recommendedPathway === 'generator'
+                      ? 'border-primary ring-1 ring-primary/30'
+                      : 'border-outline-variant hover:border-primary'
+                  }`}
                 >
                   <div className="space-y-1.5">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="font-bold text-xs text-on-surface dark:text-white flex items-center gap-1.5">
-                        <FileText className="w-4 h-4 text-primary" />
+                        <FileText className="w-4 h-4 text-primary shrink-0" />
                         <span>Pathway 1: Answer Form Questions</span>
                       </span>
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-primary/10 text-primary">
-                        Q&amp;A Agent
-                      </span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {recommendedPathway === 'generator' && (
+                          <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-primary text-white">
+                            Suggested
+                          </span>
+                        )}
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-primary/10 text-primary">
+                          Q&amp;A Agent
+                        </span>
+                      </div>
                     </div>
                     <p className="text-[11px] text-on-surface-variant leading-relaxed">
-                      For donors using online portals (Google Forms, Submittable) with specific prompt boxes, word limits, and character constraints.
+                      For donors using online portals (Google Forms, Submittable) or requesting a motivational letter / concept note with word limits.
                     </p>
                   </div>
                   <button
@@ -775,17 +878,28 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
                 {/* Pathway 2: Templates */}
                 <div
                   onClick={() => handleLaunchTemplateEngine(dossierDecisionGrant)}
-                  className="p-4 rounded-xl border border-outline-variant hover:border-emerald-500 bg-surface-container-low dark:bg-slate-950 flex flex-col justify-between space-y-3 cursor-pointer group transition-all shadow-xs hover:shadow-md"
+                  className={`p-4 rounded-xl border bg-surface-container-low dark:bg-slate-950 flex flex-col justify-between space-y-3 cursor-pointer group transition-all shadow-xs hover:shadow-md ${
+                    recommendedPathway === 'template-fill'
+                      ? 'border-emerald-500 ring-1 ring-emerald-500/30'
+                      : 'border-outline-variant hover:border-emerald-500'
+                  }`}
                 >
                   <div className="space-y-1.5">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="font-bold text-xs text-on-surface dark:text-white flex items-center gap-1.5">
-                        <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+                        <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />
                         <span>Pathway 2: Fill Budget &amp; LogFrame Template</span>
                       </span>
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-600">
-                        Excel / Matrix
-                      </span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {recommendedPathway === 'template-fill' && (
+                          <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-600 text-white">
+                            Suggested
+                          </span>
+                        )}
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-600">
+                          Excel / Matrix
+                        </span>
+                      </div>
                     </div>
                     <p className="text-[11px] text-on-surface-variant leading-relaxed">
                       For donors that require structured itemized Excel activity budgets up to ${(dossierDecisionGrant.amount || 85000).toLocaleString()} USD and 4-column Results LogFrames.
@@ -803,17 +917,28 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
                 {/* Pathway 3: Full 20-Page Proposal */}
                 <div
                   onClick={() => handleLaunchFullDossierWriter(dossierDecisionGrant)}
-                  className="p-4 rounded-xl border border-outline-variant hover:border-indigo-500 bg-surface-container-low dark:bg-slate-950 flex flex-col justify-between space-y-3 cursor-pointer group transition-all shadow-xs hover:shadow-md"
+                  className={`p-4 rounded-xl border bg-surface-container-low dark:bg-slate-950 flex flex-col justify-between space-y-3 cursor-pointer group transition-all shadow-xs hover:shadow-md ${
+                    recommendedPathway === 'generator2'
+                      ? 'border-indigo-500 ring-1 ring-indigo-500/30'
+                      : 'border-outline-variant hover:border-indigo-500'
+                  }`}
                 >
                   <div className="space-y-1.5">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="font-bold text-xs text-on-surface dark:text-white flex items-center gap-1.5">
-                        <BookOpen className="w-4 h-4 text-indigo-600" />
+                        <BookOpen className="w-4 h-4 text-indigo-600 shrink-0" />
                         <span>Pathway 3: Write Full 20-Page Dossier</span>
                       </span>
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-600">
-                        Word (.doc)
-                      </span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {recommendedPathway === 'generator2' && (
+                          <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-indigo-600 text-white">
+                            Suggested
+                          </span>
+                        )}
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-600">
+                          Word (.doc)
+                        </span>
+                      </div>
                     </div>
                     <p className="text-[11px] text-on-surface-variant leading-relaxed">
                       For UN, USAID, or institutional foundations requiring a complete 6-pillar proposal narrative with problem statements, methodology, MEAL, and budget.
@@ -840,7 +965,7 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between">
                       <span className="font-bold text-xs text-on-surface dark:text-white flex items-center gap-1.5">
-                        <Globe className="w-4 h-4 text-amber-500" />
+                        <Globe className="w-4 h-4 text-amber-500 shrink-0" />
                         <span>Pathway 4: External Portal Co-Pilot</span>
                       </span>
                       <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-500/10 text-amber-600">
@@ -879,8 +1004,8 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
           MODAL 2: PORTAL PRE-FILL CO-PILOT
          ========================================================================= */}
       {prefillDossierGrant && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-surface-container-lowest dark:bg-slate-900 rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-outline-variant space-y-4 my-8">
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-surface-container-lowest dark:bg-slate-900 rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl border border-outline-variant space-y-4">
             <div className="flex items-center justify-between border-b border-outline-variant pb-3">
               <div className="flex items-center space-x-2 text-primary">
                 <Globe className="w-6 h-6" />
@@ -907,9 +1032,9 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
                   Launch the donor's web page and paste required fields.
                 </p>
               </div>
-              {prefillDossierGrant.portalUrl && (
+              {normalizePortalUrl(prefillDossierGrant.portalUrl) && (
                 <a
-                  href={prefillDossierGrant.portalUrl}
+                  href={normalizePortalUrl(prefillDossierGrant.portalUrl)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="px-4 py-2 rounded-lg bg-primary text-white text-xs font-bold hover:bg-primary/90 inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
