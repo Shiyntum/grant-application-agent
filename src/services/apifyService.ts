@@ -85,6 +85,24 @@ const TRACKING_QUERY_PARAMS = [
 const ASSET_EXTENSION_REGEX =
   /\.(png|jpe?g|gif|svg|webp|ico|css|js|woff2?|ttf|eot|mp4|mp3|zip)(\?|$)/i;
 
+export function cleanGrantTitle(rawTitle: string): string {
+  let title = String(rawTitle || '')
+    .replace(/\s*·\s*Crowdfrica.*/i, '')
+    .replace(/\|\s*Crowdfrica.*/i, '')
+    .replace(/\|\s*Opportunities For Africans.*/i, '')
+    .replace(/\|\s*Opportunity Desk.*/i, '')
+    .replace(/\|\s*Devex.*/i, '')
+    .replace(/\s+[a-f0-9]{6}$/i, '') // Strip Crowdfrica trailing hex slug IDs like 4e46db
+    .replace(/^(grants? for|funding for|call for proposals?:?)\s+/i, '')
+    .trim();
+
+  if (title) {
+    title = title.charAt(0).toUpperCase() + title.slice(1);
+  }
+  if (title.length > 85) title = title.slice(0, 82) + '...';
+  return title || 'African Community Grant Call';
+}
+
 export function isBlockedOrUnsafeDomain(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/^www\./, '');
   return BLOCKED_TRACKER_AND_NOISE_DOMAINS.some(
@@ -164,8 +182,7 @@ export function sanitizeGrantUrl(rawUrl?: string): string {
 }
 
 /**
- * True if the URL is only a bare root homepage (e.g. https://globalinnovation.fund)
- * or an aggregator post rather than a direct donor grant/application page.
+ * True if the URL is only a bare root homepage or an aggregator post rather than a direct donor page.
  */
 export function isHomepageOrAggregatorUrl(rawUrl?: string): boolean {
   const clean = sanitizeGrantUrl(rawUrl);
@@ -377,6 +394,73 @@ export const apifyService = {
     return directGrantCalls.slice(0, limit);
   },
 
+  /**
+   * Uses Gemini with live Google Search grounding to find the donor's true application URL
+   * when an entry only points to an aggregator (e.g., Crowdfrica) or generic homepage.
+   */
+  async resolveOfficialGrantUrl(
+    grant: GrantOpportunity,
+    geminiApiKey: string,
+  ): Promise<string | null> {
+    const key = (geminiApiKey || '').replace(/[,; ]+$/, '').trim();
+    if (!key) return null;
+
+    const cleanTitle = cleanGrantTitle(grant.title);
+    const prompt = `Find the official donor application or grant guidelines page URL (not Crowdfrica, Opportunity Desk, or Devex) for:
+Funder: ${grant.funder}
+Grant: ${cleanTitle}
+
+Reply with ONLY the single best https:// URL for applying or reading official eligibility/guidelines, and nothing else.`;
+
+    try {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(key)}`;
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          tools: [{ google_search: {} }],
+          generationConfig: { temperature: 0.1 },
+        }),
+      });
+
+      if (!res.ok) return null;
+      const data = await res.json();
+
+      // 1. Check URLs inside Gemini's text response
+      const textResp = String(data.candidates?.[0]?.content?.parts?.[0]?.text || '');
+      const urlMatches = textResp.match(/https?:\/\/[^\s<>"')\]]+/gi) || [];
+      for (const raw of urlMatches) {
+        const clean = sanitizeGrantUrl(raw.replace(/[.,;:!?]+$/, ''));
+        if (clean && !isHomepageOrAggregatorUrl(clean)) {
+          return clean;
+        }
+      }
+
+      // 2. Check Google Search grounding chunks returned by Gemini
+      const chunks =
+        data.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+      for (const ch of chunks) {
+        const clean = sanitizeGrantUrl(ch?.web?.uri);
+        if (clean && !isHomepageOrAggregatorUrl(clean)) {
+          return clean;
+        }
+      }
+
+      // 3. Fallback to non-aggregator root if deep link wasn't found
+      for (const raw of urlMatches) {
+        const clean = sanitizeGrantUrl(raw.replace(/[.,;:!?]+$/, ''));
+        if (clean && !isAggregatorDomain(new URL(clean).hostname)) {
+          return clean;
+        }
+      }
+
+      return null;
+    } catch {
+      return null;
+    }
+  },
+
   fallbackExtract(item: any, sourceUrl: string): GrantOpportunity {
     const text = String(item.text || item.markdown || '');
     const bestPortalUrl = extractBestApplicationUrl(item, sourceUrl);
@@ -386,17 +470,7 @@ export const apifyService = {
       ' ',
     );
 
-    let title = (item.title || slug || 'African Community Grant Call')
-      .replace(/\s*·\s*Crowdfrica.*/i, '')
-      .replace(/\|\s*Crowdfrica.*/i, '')
-      .replace(/\|\s*Opportunities For Africans.*/i, '')
-      .replace(/\|\s*Opportunity Desk.*/i, '')
-      .replace(/\|\s*Devex.*/i, '')
-      .trim();
-
-    title = title.replace(/^(grants? for|funding for|call for proposals?:?)\s+/i, '');
-    title = title.charAt(0).toUpperCase() + title.slice(1);
-    if (title.length > 85) title = title.slice(0, 82) + '...';
+    const title = cleanGrantTitle(item.title || slug || 'African Community Grant Call');
 
     let funder = 'International Donor Agency';
     const funderExplicit = text.match(
@@ -546,7 +620,7 @@ export const apifyService = {
           criterion: 'Direct Application',
           met: true,
           evidence: isHomepageOrAggregatorUrl(bestPortalUrl)
-            ? 'Verify direct /apply page via Find Apply Page'
+            ? 'Open link or resolve official donor portal'
             : 'Direct grant/RFP link extracted',
         },
       ],
@@ -633,7 +707,7 @@ RETURN ONLY A STRICT VALID JSON OBJECT (no markdown backticks):
 
       return {
         id: `apify-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        title: parsed.title || item.title || 'Verified Grant Opportunity',
+        title: cleanGrantTitle(parsed.title || item.title || 'Verified Grant Opportunity'),
         funder: cleanFunderName(parsed.funder) || 'International Donor Agency',
         amount: finalAmt,
         deadline,

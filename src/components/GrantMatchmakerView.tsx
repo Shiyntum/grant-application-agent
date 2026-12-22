@@ -1,7 +1,6 @@
 // src/components/GrantMatchmakerView.tsx
 import React, { useMemo, useState, useEffect, useCallback } from 'react';
 import {
-  AlertTriangle,
   ArrowRight,
   Check,
   CheckCircle2,
@@ -17,6 +16,7 @@ import {
   Search,
   Sparkles,
   Trash2,
+  Wand2,
   X,
   Zap,
 } from 'lucide-react';
@@ -24,6 +24,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { useTenant } from '../context/TenantContext';
 import {
   apifyService,
+  cleanGrantTitle,
   isDirectoryHubUrl,
   isHomepageOrAggregatorUrl,
   sanitizeGrantUrl,
@@ -57,34 +58,21 @@ const DEFAULT_PILLARS = [
 ];
 
 const SYNC_INTERVAL_MS = 12 * 60 * 60 * 1000;
-const CACHE_SCHEMA_VERSION = 'v2_clean_deeplinks';
+const CACHE_SCHEMA_VERSION = 'v3_direct_links';
 
 function getGrantCategoryLabel(grant: GrantOpportunity): string {
   return grant.category || grant.categories?.[0] || 'Foundation';
 }
 
 function getGrantDedupeKey(grant: GrantOpportunity): string {
-  return `${String(grant.title || '').trim().toLowerCase()}::${String(grant.funder || '').trim().toLowerCase()}`;
+  return `${cleanGrantTitle(grant.title).toLowerCase()}::${String(grant.funder || '').trim().toLowerCase()}`;
 }
 
-function buildFindApplyPageUrl(grant: GrantOpportunity): string {
-  const cleanUrl = sanitizeGrantUrl(grant.portalUrl);
-  if (cleanUrl) {
-    try {
-      const host = new URL(cleanUrl).hostname.replace(/^www\./, '');
-      if (
-        !host.includes('crowdfrica') &&
-        !host.includes('opportunitydesk') &&
-        !host.includes('devex.com')
-      ) {
-        const query = `site:${host} (apply OR application OR grants OR funding OR "how to apply" OR "call for proposals")`;
-        return `https://www.google.com/search?q=${encodeURIComponent(query)}`;
-      }
-    } catch {
-      // fall through to funder+title search
-    }
-  }
-  const query = `"${grant.funder}" "${grant.title}" (apply OR guidelines OR "call for proposals")`;
+function buildUnquotedApplySearchUrl(grant: GrantOpportunity): string {
+  const titleClean = cleanGrantTitle(grant.title);
+  const funderClean = String(grant.funder || '').replace(/International Donor Agency/i, '').trim();
+  // Unquoted natural keywords so Google matches the official grant/application page directly
+  const query = `${funderClean} ${titleClean} apply guidelines`.trim();
   return `https://www.google.com/search?q=${encodeURIComponent(query)}`;
 }
 
@@ -152,6 +140,15 @@ function cleanAndFilterExpiredGrants(grantsList: GrantOpportunity[]): {
 
     // Sanitize stored URLs to strip tracking params and block unsafe pixel domains
     g.portalUrl = sanitizeGrantUrl(g.portalUrl);
+
+    // Drop bare root homepages and directory hubs (/funders/, /for/, /closing-soon, devex.com/funding)
+    if (isDirectoryHubUrl(g.portalUrl)) {
+      purgedCount++;
+      continue;
+    }
+
+    // Clean Crowdfrica hex IDs (e.g. "4e46db") from title
+    g.title = cleanGrantTitle(g.title);
 
     // Fix legacy bogus funder labels matched from "check the funder's page"
     if (
@@ -232,7 +229,7 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
   const [deadlineFilter] = useState<'all' | 'active' | 'urgent30' | 'quarter90'>('active');
   const [sortBy, setSortBy] = useState<'score' | 'deadline' | 'amount'>('score');
 
-  // Load, upgrade schema, and clean stored grants (purges old v1 directory hubs/homepages)
+  // Load, upgrade schema, and clean stored grants
   const [localCustomGrants, setLocalCustomGrants] = useState<GrantOpportunity[]>(() => {
     try {
       const raw: GrantOpportunity[] = JSON.parse(
@@ -240,10 +237,7 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
       );
 
       if (localStorage.getItem('grant_cache_version') !== CACHE_SCHEMA_VERSION) {
-        const filtered = raw.filter(
-          (g) => g && !isDirectoryHubUrl(g.portalUrl)
-        );
-        const { activeGrants } = cleanAndFilterExpiredGrants(filtered);
+        const { activeGrants } = cleanAndFilterExpiredGrants(raw);
         localStorage.setItem('scraped_custom_grants', JSON.stringify(activeGrants));
         localStorage.setItem('grant_cache_version', CACHE_SCHEMA_VERSION);
         localStorage.setItem('last_apify_sync_timestamp', '0');
@@ -271,6 +265,7 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
   });
 
   const [isSyncingApify, setIsSyncingApify] = useState(false);
+  const [resolvingUrlGrantId, setResolvingUrlGrantId] = useState<string | null>(null);
 
   // Modals
   const [dossierDecisionGrant, setDossierDecisionGrant] = useState<GrantOpportunity | null>(null);
@@ -286,22 +281,24 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
     }
   }, [dossierDecisionGrant]);
 
+  const getGeminiKey = () =>
+    (
+      localStorage.getItem('gemini_api_key_custom') ||
+      (import.meta as any).env?.VITE_GEMINI_API_KEY ||
+      ''
+    ).replace(/[,; ]+$/, '');
+
   // =========================================================================
   // SYNC ENGINE
   // =========================================================================
   const runApifyGrantsSync = useCallback(
     async (isBackground: boolean = false) => {
       setIsSyncingApify(true);
-
-      const geminiKey = (
-        localStorage.getItem('gemini_api_key_custom') ||
-        (import.meta as any).env?.VITE_GEMINI_API_KEY ||
-        ''
-      ).replace(/[,; ]+$/, '');
+      const geminiKey = getGeminiKey();
 
       try {
         if (!isBackground) {
-          onNotify('📡 Connecting to Apify crawler: Extracting direct grant links...');
+          onNotify('📡 Connecting to Apify crawler: Fetching direct grant calls...');
         }
 
         const rawItems = await apifyService.fetchLatestScrapedGrants(25);
@@ -341,7 +338,7 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
           setLastSyncTime(now);
           localStorage.setItem('last_apify_sync_timestamp', String(now));
 
-          onNotify(`✓ Auto-synced ${activeGrants.length} active grants with sanitized deep links.`);
+          onNotify(`✓ Auto-synced ${activeGrants.length} active grants (homepages & hubs filtered out).`);
         }
       } catch (err: any) {
         if (!isBackground) {
@@ -438,6 +435,16 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
     }
   };
 
+  const persistUpdatedGrant = (updatedGrant: GrantOpportunity) => {
+    setLocalCustomGrants((prev) => {
+      const next = prev.map((g) => (g.id === updatedGrant.id ? updatedGrant : g));
+      localStorage.setItem('scraped_custom_grants', JSON.stringify(next));
+      return next;
+    });
+    onUpdateGrant(updatedGrant);
+    setDossierDecisionGrant(updatedGrant);
+  };
+
   const handleSaveVerifiedPortalUrl = (grant: GrantOpportunity) => {
     const cleaned = sanitizeGrantUrl(editingPortalUrl);
     if (!cleaned) {
@@ -445,20 +452,35 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
       return;
     }
 
-    const updatedGrant: GrantOpportunity = {
-      ...grant,
-      portalUrl: cleaned,
-    };
-
-    setLocalCustomGrants((prev) => {
-      const next = prev.map((g) => (g.id === grant.id ? updatedGrant : g));
-      localStorage.setItem('scraped_custom_grants', JSON.stringify(next));
-      return next;
-    });
-    onUpdateGrant(updatedGrant);
-    setDossierDecisionGrant(updatedGrant);
+    persistUpdatedGrant({ ...grant, portalUrl: cleaned });
     setIsEditingUrl(false);
     onNotify('Saved verified application link to this grant.');
+  };
+
+  const handleAutoResolveOfficialLink = async (grant: GrantOpportunity) => {
+    const geminiKey = getGeminiKey();
+    if (!geminiKey) {
+      window.open(buildUnquotedApplySearchUrl(grant), '_blank', 'noopener,noreferrer');
+      onNotify('No Gemini API key found — opened clean web search instead.');
+      return;
+    }
+
+    setResolvingUrlGrantId(grant.id);
+    try {
+      const resolved = await apifyService.resolveOfficialGrantUrl(grant, geminiKey);
+      if (resolved) {
+        const updated = { ...grant, portalUrl: resolved };
+        persistUpdatedGrant(updated);
+        setEditingPortalUrl(resolved);
+        window.open(resolved, '_blank', 'noopener,noreferrer');
+        onNotify(`Resolved & opened official donor link: ${resolved}`);
+      } else {
+        window.open(buildUnquotedApplySearchUrl(grant), '_blank', 'noopener,noreferrer');
+        onNotify('Could not auto-detect direct URL — opened clean search instead.');
+      }
+    } finally {
+      setResolvingUrlGrantId(null);
+    }
   };
 
   const copyToClipboard = (text: string, fieldKey: string) => {
@@ -549,7 +571,7 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
   const modalCleanUrl = dossierDecisionGrant
     ? sanitizeGrantUrl(dossierDecisionGrant.portalUrl)
     : '';
-  const modalNeedsDirectLink = dossierDecisionGrant
+  const modalIsAggregator = dossierDecisionGrant
     ? isHomepageOrAggregatorUrl(modalCleanUrl)
     : false;
 
@@ -562,7 +584,7 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
             {t('navMatchmaker')}
           </h1>
           <p className="text-[13px] text-on-surface-variant dark:text-slate-300 mt-0.5">
-            Direct RFP links extracted &amp; sanitized &bull; Expired grants auto-purged daily.
+            Direct grant calls &amp; sanitized RFP links &bull; Homepages &amp; expired calls auto-purged.
           </p>
         </div>
 
@@ -661,8 +683,7 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
           {filteredGrants.map((grant) => {
             const isUrgent = (grant.daysLeft ?? 999) <= 30;
             const cleanUrl = sanitizeGrantUrl(grant.portalUrl);
-            const needsDirectPage = isHomepageOrAggregatorUrl(cleanUrl);
-            const studyHref = needsDirectPage ? buildFindApplyPageUrl(grant) : cleanUrl;
+            const isAggregatorLink = isHomepageOrAggregatorUrl(cleanUrl);
 
             return (
               <article
@@ -677,17 +698,13 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
                       <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-surface-container-low text-primary">
                         {getGrantCategoryLabel(grant)}
                       </span>
-                      {needsDirectPage ? (
-                        <span
-                          title="Stored URL is only a homepage or aggregator post — Button 1 searches directly for the donor's /apply page."
-                          className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/25 inline-flex items-center gap-1"
-                        >
-                          <AlertTriangle className="w-2.5 h-2.5" />
-                          <span>Homepage / Aggregator</span>
+                      {isAggregatorLink ? (
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/20">
+                          📋 Grant Summary Page
                         </span>
                       ) : (
                         <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
-                          ✓ Direct Grant Page
+                          ✓ Direct Donor Portal
                         </span>
                       )}
                     </div>
@@ -719,16 +736,14 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
 
                   {cleanUrl && (
                     <a
-                      href={studyHref}
+                      href={cleanUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={(e) => e.stopPropagation()}
                       className="inline-flex items-center gap-1 text-[11px] font-mono text-primary hover:underline truncate max-w-full pt-0.5"
                     >
                       <ExternalLink className="w-3 h-3 shrink-0" />
-                      <span className="truncate">
-                        {needsDirectPage ? `Find apply page (${cleanUrl})` : cleanUrl}
-                      </span>
+                      <span className="truncate">{cleanUrl}</span>
                     </a>
                   )}
                 </div>
@@ -757,25 +772,17 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
                     </div>
                   </div>
 
-                  {/* TWO-BUTTON WORKFLOW: 1. Study Requirements (Direct Grant Page or Find Apply Page) | 2. Apply */}
+                  {/* TWO-BUTTON WORKFLOW: 1. Study Link (Always opens real grant URL) | 2. Apply */}
                   <div className="grid grid-cols-2 gap-2">
                     <a
-                      href={studyHref}
+                      href={cleanUrl || buildUnquotedApplySearchUrl(grant)}
                       target="_blank"
                       rel="noopener noreferrer"
-                      title={
-                        needsDirectPage
-                          ? 'Search directly for the donor’s exact /apply or guidelines page'
-                          : 'Open official grant application/RFP page to study requirements'
-                      }
+                      title="Open grant page to study conditions & application requirements"
                       className="py-2 px-3 rounded-lg border border-outline-variant bg-surface-container-low dark:bg-slate-800 text-on-surface dark:text-white text-xs font-bold hover:border-primary hover:text-primary transition flex items-center justify-center gap-1.5 cursor-pointer"
                     >
-                      {needsDirectPage ? (
-                        <Search className="w-3.5 h-3.5 shrink-0" />
-                      ) : (
-                        <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                      )}
-                      <span>{needsDirectPage ? 'Find Apply Page' : 'Study Link'}</span>
+                      <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                      <span>Study Link</span>
                     </a>
 
                     <button
@@ -794,7 +801,7 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
         </section>
       ) : (
         <div className="p-12 text-center text-on-surface-variant text-sm bg-surface-container-lowest dark:bg-slate-900 rounded-xl border border-outline-variant">
-          No matching active grants found. All expired grants have been cleaned. Check back following the next scheduled Apify crawl.
+          No matching active grants found. Click <strong>Force Sync</strong> to fetch the latest direct grant calls.
         </div>
       )}
 
@@ -856,8 +863,8 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
               </div>
               <div>
                 <span className="text-[10px] uppercase font-bold text-on-surface-variant block">Link Status</span>
-                <span className={`font-bold ${modalNeedsDirectLink ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
-                  {modalNeedsDirectLink ? 'Homepage / Aggregator' : 'Direct Grant Page'}
+                <span className={`font-bold ${modalIsAggregator ? 'text-blue-600 dark:text-blue-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                  {modalIsAggregator ? 'Summary / Aggregator' : 'Direct Donor Portal'}
                 </span>
               </div>
             </div>
@@ -871,38 +878,58 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
                       Step 1
                     </span>
                     <h4 className="font-bold text-xs sm:text-sm text-on-surface dark:text-white">
-                      Study Conditions &amp; Locate Exact Application Portal
+                      Study Conditions &amp; Open Direct Donor Application Page
                     </h4>
                   </div>
                   <p className="text-[11px] text-on-surface-variant leading-relaxed">
-                    {modalNeedsDirectLink
-                      ? 'The scraper only captured a homepage/directory link. Use "Find Direct Apply Page" to jump straight to their funding rules, then paste the verified /apply URL below.'
-                      : 'Open the official grant page to verify eligibility and check whether the donor expects an online form, Excel template, or full proposal.'}
+                    {modalIsAggregator
+                      ? 'This entry links to a grant summary post. Click "Resolve Official Portal (AI)" to find and jump straight to the donor’s official application page, or open the summary link directly.'
+                      : 'Open the donor’s official page to verify eligibility and check whether they expect an online form, Excel template, or full proposal.'}
                   </p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <a
-                    href={buildFindApplyPageUrl(dossierDecisionGrant)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="px-3.5 py-2 rounded-lg bg-primary text-white text-xs font-bold hover:bg-primary/90 transition inline-flex items-center gap-1.5 shadow-xs"
-                  >
-                    <Search className="w-3.5 h-3.5" />
-                    <span>Find Direct Apply Page</span>
-                  </a>
-
                   {modalCleanUrl && (
                     <a
                       href={modalCleanUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="px-3.5 py-2 rounded-lg bg-surface-container-lowest dark:bg-slate-900 border border-outline-variant text-on-surface dark:text-white text-xs font-bold hover:border-primary hover:text-primary transition inline-flex items-center gap-1.5"
+                      className="px-3.5 py-2 rounded-lg bg-primary text-white text-xs font-bold hover:bg-primary/90 transition inline-flex items-center gap-1.5 shadow-xs"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
-                      <span>{modalNeedsDirectLink ? 'Open Root URL' : 'Open Application Link'}</span>
+                      <span>{modalIsAggregator ? 'Open Grant Call' : 'Open Official Portal'}</span>
                     </a>
                   )}
+
+                  {modalIsAggregator && (
+                    <button
+                      type="button"
+                      disabled={resolvingUrlGrantId === dossierDecisionGrant.id}
+                      onClick={() => handleAutoResolveOfficialLink(dossierDecisionGrant)}
+                      className="px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      {resolvingUrlGrantId === dossierDecisionGrant.id ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Wand2 className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {resolvingUrlGrantId === dossierDecisionGrant.id
+                          ? 'Finding Official URL...'
+                          : 'Resolve Official Portal (AI)'}
+                      </span>
+                    </button>
+                  )}
+
+                  <a
+                    href={buildUnquotedApplySearchUrl(dossierDecisionGrant)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-3 py-2 rounded-lg bg-surface-container-lowest dark:bg-slate-900 border border-outline-variant text-on-surface dark:text-white text-xs font-bold hover:border-primary hover:text-primary transition inline-flex items-center gap-1"
+                  >
+                    <Search className="w-3 h-3" />
+                    <span>Web Search</span>
+                  </a>
 
                   <button
                     type="button"
