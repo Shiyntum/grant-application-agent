@@ -97,6 +97,45 @@ export function isAggregatorDomain(hostname: string): boolean {
   return AGGREGATOR_DOMAINS.some((d) => host === d || host.endsWith(`.${d}`));
 }
 
+export function isDirectoryHubUrl(rawUrl?: string): boolean {
+  const clean = sanitizeGrantUrl(rawUrl);
+  if (!clean) return true;
+  try {
+    const parsed = new URL(clean);
+    const path = parsed.pathname.toLowerCase().replace(/\/+$/, '');
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+
+    if (
+      path.includes('/funders/') ||
+      path.includes('/for/') ||
+      path.includes('/in/') ||
+      path.includes('/tag/') ||
+      path.includes('/category/') ||
+      path.includes('/page/') ||
+      path.endsWith('/closing-soon') ||
+      path.endsWith('/grants') ||
+      path.endsWith('/funding') ||
+      path.endsWith('/opportunities') ||
+      parsed.searchParams.has('s')
+    ) {
+      return true;
+    }
+
+    // Bare root homepages (e.g. https://globalinnovation.fund, https://widu.africa, https://grants.gov)
+    if (path === '' && parsed.search === '') {
+      return true;
+    }
+
+    if (host === 'devex.com' && path === '/funding') {
+      return true;
+    }
+
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 /**
  * Strips ad-tracking params, rejects pixel/tracker domains, and normalizes https.
  */
@@ -135,7 +174,7 @@ export function isHomepageOrAggregatorUrl(rawUrl?: string): boolean {
     const parsed = new URL(clean);
     const path = parsed.pathname.replace(/\/+$/, '');
     const isBareRoot = path === '' && parsed.search === '';
-    return isBareRoot || isAggregatorDomain(parsed.hostname);
+    return isBareRoot || isAggregatorDomain(parsed.hostname) || isDirectoryHubUrl(clean);
   } catch {
     return true;
   }
@@ -193,14 +232,12 @@ function scoreCandidateUrl(url: string, label: string): number {
       score += 70;
     }
 
-    // Penalize bare root homepages (e.g., https://globalinnovation.fund)
     if ((path === '' || path === '/') && parsed.search === '') {
       score -= 40;
     } else if (path.length > 2 && !isAggregatorDomain(host)) {
       score += 30;
     }
 
-    // Penalize generic site chrome pages
     if (
       /\/(privacy|cookie|terms|contact|login|signup|register-newsletter|about-us|careers|donate)\b/i.test(
         path,
@@ -215,9 +252,6 @@ function scoreCandidateUrl(url: string, label: string): number {
   return score;
 }
 
-/**
- * Extracts and ranks deep application/RFP links from Apify's markdown/text/links.
- */
 export function extractCandidateLinks(
   item: any,
   sourceUrl: string,
@@ -238,14 +272,12 @@ export function extractCandidateLinks(
     }
   };
 
-  // 1. Markdown links: [Anchor Text](https://...)
   const mdLinkRegex = /\[([^\]]{1,120})\]\((https?:\/\/[^\s)]+)\)/gi;
   let match: RegExpExecArray | null;
   while ((match = mdLinkRegex.exec(markdown)) !== null) {
     register(match[2], match[1]);
   }
 
-  // 2. Explicit links array if provided by Apify
   if (Array.isArray(item?.links)) {
     for (const l of item.links) {
       if (typeof l === 'string') register(l, '');
@@ -253,7 +285,6 @@ export function extractCandidateLinks(
     }
   }
 
-  // 3. Plain URLs in text/markdown
   const rawUrlRegex = /https?:\/\/[^\s<>"')\]]+/gi;
   const combinedText = `${markdown}\n${text}`;
   while ((match = rawUrlRegex.exec(combinedText)) !== null) {
@@ -261,7 +292,6 @@ export function extractCandidateLinks(
     register(cleanedEnd, '');
   }
 
-  // 4. Include sanitized sourceUrl as baseline candidate
   const cleanSource = sanitizeGrantUrl(sourceUrl);
   if (cleanSource) {
     register(cleanSource, 'source');
@@ -288,6 +318,18 @@ function computeDaysLeft(deadlineStr?: string): number {
   return Math.max(0, Math.ceil((parsed - Date.now()) / (1000 * 60 * 60 * 24)));
 }
 
+function cleanFunderName(raw: string): string {
+  const cleaned = (raw || '').trim();
+  if (
+    !cleaned ||
+    cleaned.startsWith("'s") ||
+    /\b(page|country|region|before you apply|website)\b/i.test(cleaned)
+  ) {
+    return '';
+  }
+  return cleaned;
+}
+
 export const apifyService = {
   getApifyToken(): string {
     return (
@@ -301,9 +343,6 @@ export const apifyService = {
     localStorage.setItem('apify_api_token', token.trim());
   },
 
-  /**
-   * 1. Pull scraped pages and filter out bare homepages, directory hubs, and unsafe links
-   */
   async fetchLatestScrapedGrants(limit: number = 30): Promise<any[]> {
     const token = this.getApifyToken();
     if (!token) throw new Error('APIFY_TOKEN_MISSING');
@@ -320,7 +359,6 @@ export const apifyService = {
       throw new Error('No items in dataset.');
     }
 
-    // Keep ONLY individual grant calls with substantive text and clean URLs
     const directGrantCalls = items.filter((item) => {
       const cleanUrl = sanitizeGrantUrl(item?.url);
       if (!cleanUrl) return false;
@@ -328,43 +366,17 @@ export const apifyService = {
       const text = item.text || item.markdown || '';
       if (text.length < 300) return false;
 
-      try {
-        const parsed = new URL(cleanUrl);
-        const path = parsed.pathname.toLowerCase().replace(/\/+$/, '');
-
-        // Discard bare root homepages across ALL TLDs (.org, .com, .fund, .africa, etc.)
-        if (path === '' && parsed.search === '') {
-          // Only allow a bare root URL if the page itself links to a real deep apply page
-          const bestDeep = extractBestApplicationUrl(item, cleanUrl);
-          if (isHomepageOrAggregatorUrl(bestDeep)) return false;
-        }
-
-        // Discard directory/search/tag hubs
-        const isDirectoryHub =
-          path.includes('/funders/') ||
-          path.includes('/for/') ||
-          path.includes('/in/') ||
-          path.includes('/tag/') ||
-          path.includes('/category/') ||
-          path.includes('/page/') ||
-          path.endsWith('/closing-soon') ||
-          path.endsWith('/grants') ||
-          path.endsWith('/funding') ||
-          path.endsWith('/opportunities') ||
-          parsed.searchParams.has('s');
-
-        return !isDirectoryHub;
-      } catch {
-        return false;
+      if (isDirectoryHubUrl(cleanUrl)) {
+        const bestDeep = extractBestApplicationUrl(item, cleanUrl);
+        if (isHomepageOrAggregatorUrl(bestDeep)) return false;
       }
+
+      return true;
     });
 
     return directGrantCalls.slice(0, limit);
   },
 
-  /**
-   * High-accuracy rule-based extractor with deep application URL extraction
-   */
   fallbackExtract(item: any, sourceUrl: string): GrantOpportunity {
     const text = String(item.text || item.markdown || '');
     const bestPortalUrl = extractBestApplicationUrl(item, sourceUrl);
@@ -388,15 +400,12 @@ export const apifyService = {
 
     let funder = 'International Donor Agency';
     const funderExplicit = text.match(
-      /Funder\s*([A-Za-z0-9\s.,&'-]+?)(?:\(|$|\n|Where|Amount|Eligibility)/i,
+      /(?:^|\n)Funder\s*[:\n]\s*([A-Z][A-Za-z0-9\s.,&()-]{2,48})(?:\(|$|\n|Where|Amount|Eligibility)/,
     );
+    const matchedFunder = funderExplicit ? cleanFunderName(funderExplicit[1]) : '';
 
-    if (
-      funderExplicit &&
-      funderExplicit[1].trim().length > 2 &&
-      funderExplicit[1].trim().length < 50
-    ) {
-      funder = funderExplicit[1].trim();
+    if (matchedFunder) {
+      funder = matchedFunder;
     } else if (/Acumen/i.test(text)) {
       funder = 'Acumen Fund';
     } else if (/World Childhood Foundation/i.test(text)) {
@@ -413,7 +422,9 @@ export const apifyService = {
       funder = 'The Beit Trust';
     } else if (/Novo Nordisk/i.test(text)) {
       funder = 'Novo Nordisk Foundation';
-    } else if (/European Commission|EU/i.test(text)) {
+    } else if (/Stichting DOEN|DOEN Foundation/i.test(text)) {
+      funder = 'Stichting DOEN (DOEN Foundation)';
+    } else if (/European Commission/i.test(text)) {
       funder = 'European Commission';
     } else if (/U\.S\. Embassy|Department of State/i.test(text)) {
       funder = 'U.S. Department of State';
@@ -535,7 +546,7 @@ export const apifyService = {
           criterion: 'Direct Application',
           met: true,
           evidence: isHomepageOrAggregatorUrl(bestPortalUrl)
-            ? 'Verify direct /apply page via Study Link'
+            ? 'Verify direct /apply page via Find Apply Page'
             : 'Direct grant/RFP link extracted',
         },
       ],
@@ -623,7 +634,7 @@ RETURN ONLY A STRICT VALID JSON OBJECT (no markdown backticks):
       return {
         id: `apify-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         title: parsed.title || item.title || 'Verified Grant Opportunity',
-        funder: parsed.funder || 'International Donor Agency',
+        funder: cleanFunderName(parsed.funder) || 'International Donor Agency',
         amount: finalAmt,
         deadline,
         daysLeft: computeDaysLeft(deadline),
