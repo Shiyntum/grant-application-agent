@@ -85,6 +85,12 @@ const TRACKING_QUERY_PARAMS = [
 const ASSET_EXTENSION_REGEX =
   /\.(png|jpe?g|gif|svg|webp|ico|css|js|woff2?|ttf|eot|mp4|mp3|zip)(\?|$)/i;
 
+export interface ApifySyncOptions {
+  minAmount?: number;
+  maxAmount?: number;
+  currentOnly?: boolean;
+}
+
 export function cleanGrantTitle(rawTitle: string): string {
   let title = String(rawTitle || '')
     .replace(/\s*·\s*Crowdfrica.*/i, '')
@@ -92,7 +98,7 @@ export function cleanGrantTitle(rawTitle: string): string {
     .replace(/\|\s*Opportunities For Africans.*/i, '')
     .replace(/\|\s*Opportunity Desk.*/i, '')
     .replace(/\|\s*Devex.*/i, '')
-    .replace(/\s+[a-f0-9]{6}$/i, '') // Strip Crowdfrica trailing hex slug IDs like 4e46db
+    .replace(/\s+[a-f0-9]{6}$/i, '')
     .replace(/^(grants? for|funding for|call for proposals?:?)\s+/i, '')
     .trim();
 
@@ -101,6 +107,19 @@ export function cleanGrantTitle(rawTitle: string): string {
   }
   if (title.length > 85) title = title.slice(0, 82) + '...';
   return title || 'African Community Grant Call';
+}
+
+export function normalizeUrlForDedupe(rawUrl?: string): string {
+  const clean = sanitizeGrantUrl(rawUrl);
+  if (!clean) return '';
+  try {
+    const parsed = new URL(clean);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    const path = parsed.pathname.toLowerCase().replace(/\/+$/, '');
+    return `${host}${path}`;
+  } catch {
+    return clean.toLowerCase().replace(/\/+$/, '');
+  }
 }
 
 export function isBlockedOrUnsafeDomain(hostname: string): boolean {
@@ -130,16 +149,24 @@ export function isDirectoryHubUrl(rawUrl?: string): boolean {
       path.includes('/tag/') ||
       path.includes('/category/') ||
       path.includes('/page/') ||
+      path.includes('/help/') ||
+      path.includes('/get-started') ||
+      path.includes('/faq') ||
+      path.includes('/about') ||
+      path.includes('/contact') ||
+      path.includes('/privacy') ||
+      path.includes('/terms') ||
+      path.includes('/cookie') ||
       path.endsWith('/closing-soon') ||
       path.endsWith('/grants') ||
       path.endsWith('/funding') ||
       path.endsWith('/opportunities') ||
+      path.endsWith('/help') ||
       parsed.searchParams.has('s')
     ) {
       return true;
     }
 
-    // Bare root homepages (e.g. https://globalinnovation.fund, https://widu.africa, https://grants.gov)
     if (path === '' && parsed.search === '') {
       return true;
     }
@@ -154,9 +181,6 @@ export function isDirectoryHubUrl(rawUrl?: string): boolean {
   }
 }
 
-/**
- * Strips ad-tracking params, rejects pixel/tracker domains, and normalizes https.
- */
 export function sanitizeGrantUrl(rawUrl?: string): string {
   const trimmed = String(rawUrl || '').trim();
   if (!trimmed || /^(javascript|mailto|tel|data):/i.test(trimmed)) return '';
@@ -181,9 +205,6 @@ export function sanitizeGrantUrl(rawUrl?: string): string {
   }
 }
 
-/**
- * True if the URL is only a bare root homepage or an aggregator post rather than a direct donor page.
- */
 export function isHomepageOrAggregatorUrl(rawUrl?: string): boolean {
   const clean = sanitizeGrantUrl(rawUrl);
   if (!clean) return true;
@@ -213,6 +234,10 @@ function scoreCandidateUrl(url: string, label: string): number {
 
     if (isBlockedOrUnsafeDomain(host) || ASSET_EXTENSION_REGEX.test(path)) {
       return -999;
+    }
+
+    if (isDirectoryHubUrl(url)) {
+      score -= 150;
     }
 
     if (isAggregatorDomain(host)) {
@@ -251,16 +276,8 @@ function scoreCandidateUrl(url: string, label: string): number {
 
     if ((path === '' || path === '/') && parsed.search === '') {
       score -= 40;
-    } else if (path.length > 2 && !isAggregatorDomain(host)) {
+    } else if (path.length > 2 && !isAggregatorDomain(host) && !isDirectoryHubUrl(url)) {
       score += 30;
-    }
-
-    if (
-      /\/(privacy|cookie|terms|contact|login|signup|register-newsletter|about-us|careers|donate)\b/i.test(
-        path,
-      )
-    ) {
-      score -= 90;
     }
   } catch {
     return -999;
@@ -332,7 +349,7 @@ function computeDaysLeft(deadlineStr?: string): number {
   if (!deadlineStr || deadlineStr.toLowerCase() === 'rolling') return 90;
   const parsed = new Date(deadlineStr).getTime();
   if (isNaN(parsed)) return 60;
-  return Math.max(0, Math.ceil((parsed - Date.now()) / (1000 * 60 * 60 * 24)));
+  return Math.ceil((parsed - Date.now()) / (1000 * 60 * 60 * 24));
 }
 
 function cleanFunderName(raw: string): string {
@@ -347,6 +364,39 @@ function cleanFunderName(raw: string): string {
   return cleaned;
 }
 
+function mapToGrantCategory(raw?: string): GrantCategory {
+  const val = String(raw || '').toLowerCase();
+  if (val.includes('climate') || val.includes('water') || val.includes('environment')) {
+    return 'Climate';
+  }
+  if (val.includes('education') || val.includes('youth') || val.includes('fellow')) {
+    return 'Education';
+  }
+  if (val.includes('government') || val.includes('federal') || val.includes('usaid')) {
+    return 'Government';
+  }
+  return 'Foundation';
+}
+
+function looksLikeNonGrantGuidePage(item: any, url: string): boolean {
+  const lowerUrl = url.toLowerCase();
+  const title = String(item?.title || '').toLowerCase();
+  const text = String(item?.text || item?.markdown || '').toLowerCase();
+
+  if (isDirectoryHubUrl(lowerUrl)) return true;
+
+  const isGenericGuideTitle =
+    /\b(get started|getting started|help center|user guide|how to register|support center|contact us)\b/i.test(
+      title,
+    );
+  const hasGrantCallSignals =
+    /\b(deadline|closes|closing date|apply by|submission|call for proposals|rfp|award ceiling|grant amount|up to \$|€|£|eligibility)\b/i.test(
+      text,
+    );
+
+  return isGenericGuideTitle && !hasGrantCallSignals;
+}
+
 export const apifyService = {
   getApifyToken(): string {
     return (
@@ -358,6 +408,61 @@ export const apifyService = {
 
   setApifyToken(token: string) {
     localStorage.setItem('apify_api_token', token.trim());
+  },
+
+  async triggerProgrammedCrawl(options?: {
+    maxAmount?: number;
+    country?: string;
+  }): Promise<{ runId: string }> {
+    const token = this.getApifyToken();
+    if (!token) throw new Error('APIFY_TOKEN_MISSING');
+
+    const startUrls = [
+      { url: 'https://crowdfrica.org/grants' },
+      { url: 'https://www2.fundsforngos.org/latest-funds-for-ngos/' },
+      { url: 'https://opportunitydesk.org/category/grants/' },
+    ];
+
+    if (options?.country && options.country !== 'All') {
+      startUrls.push({
+        url: `https://crowdfrica.org/grants/in/${encodeURIComponent(options.country.toLowerCase())}`,
+      });
+    }
+
+    const inputPayload = {
+      startUrls,
+      maxCrawlDepth: 2,
+      maxCrawlPages: 45,
+      crawlerType: 'cheerio',
+      excludeUrlGlobs: [
+        { glob: '**/help/**' },
+        { glob: '**/get-started**' },
+        { glob: '**/funders/**' },
+        { glob: '**/for/**' },
+        { glob: '**/closing-soon**' },
+        { glob: '**/faq**' },
+        { glob: '**/about**' },
+        { glob: '**/privacy**' },
+        { glob: '**/terms**' },
+        { glob: '*webpixel.app*' },
+      ],
+    };
+
+    const res = await fetch(
+      `https://api.apify.com/v2/acts/apify~website-content-crawler/runs?token=${encodeURIComponent(token)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(inputPayload),
+      },
+    );
+
+    if (!res.ok) {
+      throw new Error(`Failed to start Apify crawl (HTTP ${res.status}).`);
+    }
+
+    const json = await res.json();
+    return { runId: json?.data?.id || 'started' };
   },
 
   async fetchLatestScrapedGrants(limit: number = 30): Promise<any[]> {
@@ -376,6 +481,7 @@ export const apifyService = {
       throw new Error('No items in dataset.');
     }
 
+    const seenUrls = new Set<string>();
     const directGrantCalls = items.filter((item) => {
       const cleanUrl = sanitizeGrantUrl(item?.url);
       if (!cleanUrl) return false;
@@ -383,10 +489,15 @@ export const apifyService = {
       const text = item.text || item.markdown || '';
       if (text.length < 300) return false;
 
-      if (isDirectoryHubUrl(cleanUrl)) {
+      if (looksLikeNonGrantGuidePage(item, cleanUrl)) {
         const bestDeep = extractBestApplicationUrl(item, cleanUrl);
         if (isHomepageOrAggregatorUrl(bestDeep)) return false;
       }
+
+      const bestTarget = extractBestApplicationUrl(item, cleanUrl);
+      const dedupeKey = normalizeUrlForDedupe(bestTarget || cleanUrl);
+      if (seenUrls.has(dedupeKey)) return false;
+      seenUrls.add(dedupeKey);
 
       return true;
     });
@@ -394,10 +505,6 @@ export const apifyService = {
     return directGrantCalls.slice(0, limit);
   },
 
-  /**
-   * Uses Gemini with live Google Search grounding to find the donor's true application URL
-   * when an entry only points to an aggregator (e.g., Crowdfrica) or generic homepage.
-   */
   async resolveOfficialGrantUrl(
     grant: GrantOpportunity,
     geminiApiKey: string,
@@ -427,7 +534,6 @@ Reply with ONLY the single best https:// URL for applying or reading official el
       if (!res.ok) return null;
       const data = await res.json();
 
-      // 1. Check URLs inside Gemini's text response
       const textResp = String(data.candidates?.[0]?.content?.parts?.[0]?.text || '');
       const urlMatches = textResp.match(/https?:\/\/[^\s<>"')\]]+/gi) || [];
       for (const raw of urlMatches) {
@@ -437,20 +543,11 @@ Reply with ONLY the single best https:// URL for applying or reading official el
         }
       }
 
-      // 2. Check Google Search grounding chunks returned by Gemini
       const chunks =
         data.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
       for (const ch of chunks) {
         const clean = sanitizeGrantUrl(ch?.web?.uri);
         if (clean && !isHomepageOrAggregatorUrl(clean)) {
-          return clean;
-        }
-      }
-
-      // 3. Fallback to non-aggregator root if deep link wasn't found
-      for (const raw of urlMatches) {
-        const clean = sanitizeGrantUrl(raw.replace(/[.,;:!?]+$/, ''));
-        if (clean && !isAggregatorDomain(new URL(clean).hostname)) {
           return clean;
         }
       }
@@ -461,9 +558,18 @@ Reply with ONLY the single best https:// URL for applying or reading official el
     }
   },
 
-  fallbackExtract(item: any, sourceUrl: string): GrantOpportunity {
+  fallbackExtract(
+    item: any,
+    sourceUrl: string,
+    options?: ApifySyncOptions,
+  ): GrantOpportunity | null {
     const text = String(item.text || item.markdown || '');
     const bestPortalUrl = extractBestApplicationUrl(item, sourceUrl);
+
+    if (looksLikeNonGrantGuidePage(item, bestPortalUrl || sourceUrl)) {
+      return null;
+    }
+
     const cleanUrl = (bestPortalUrl || sourceUrl).replace(/\/+$/, '');
     const slug = decodeURIComponent(cleanUrl.split('/').pop() || '').replace(
       /[-_]+/g,
@@ -538,6 +644,13 @@ Reply with ONLY the single best https:// URL for applying or reading official el
     if (amount < 2000) amount = 25000;
     if (amount > 15000000) amount = 2500000;
 
+    if (options?.maxAmount && amount > options.maxAmount) {
+      return null;
+    }
+    if (options?.minAmount && amount < options.minAmount) {
+      return null;
+    }
+
     let deadline = '2027-05-30';
     let daysRemaining = 60;
     const daysLeftMatch = text.match(/([0-9]{1,3})\s+days?\s+left/i);
@@ -554,9 +667,8 @@ Reply with ONLY the single best https:// URL for applying or reading official el
       const parsedDate = new Date(explicitDateMatch[1]);
       if (!isNaN(parsedDate.getTime())) {
         deadline = parsedDate.toISOString().slice(0, 10);
-        daysRemaining = Math.max(
-          1,
-          Math.ceil((parsedDate.getTime() - Date.now()) / (1000 * 60 * 60 * 24)),
+        daysRemaining = Math.ceil(
+          (parsedDate.getTime() - Date.now()) / (1000 * 60 * 60 * 24),
         );
       }
     } else if (/Rolling deadline/i.test(text)) {
@@ -564,26 +676,11 @@ Reply with ONLY the single best https:// URL for applying or reading official el
       daysRemaining = 90;
     }
 
-    let category: GrantCategory = 'Foundation';
-    const lower = text.toLowerCase();
-    if (lower.includes('health') || lower.includes('disease') || lower.includes('clinic')) {
-      category = 'Health';
-    } else if (
-      lower.includes('climate') ||
-      lower.includes('water') ||
-      lower.includes('wash') ||
-      lower.includes('green')
-    ) {
-      category = 'Climate';
-    } else if (
-      lower.includes('education') ||
-      lower.includes('fellowship') ||
-      lower.includes('school')
-    ) {
-      category = 'Education';
-    } else if (lower.includes('disability')) {
-      category = 'Disability';
+    if (options?.currentOnly !== false && daysRemaining < 0) {
+      return null;
     }
+
+    const mappedCategory = mapToGrantCategory(text);
 
     const summaryClean = text
       .slice(0, 360)
@@ -600,10 +697,9 @@ Reply with ONLY the single best https:// URL for applying or reading official el
       funder,
       amount,
       deadline,
-      daysLeft: daysRemaining,
+      daysLeft: Math.max(0, daysRemaining),
       matchScore: 96,
-      category,
-      categories: [category],
+      categories: [mappedCategory],
       summary:
         summaryClean ||
         'Direct call for proposals open to African implementing entities.',
@@ -631,14 +727,19 @@ Reply with ONLY the single best https:// URL for applying or reading official el
     item: any,
     geminiApiKey: string,
     ngoName: string = 'Afoni Children of Hope Foundation',
-  ): Promise<GrantOpportunity> {
+    options?: ApifySyncOptions,
+  ): Promise<GrantOpportunity | null> {
     const rawContent = (item.markdown || item.text || '').slice(0, 8000);
     const sourceUrl = sanitizeGrantUrl(item.url || '') || (item.url || '');
     const candidateLinks = extractCandidateLinks(item, sourceUrl);
     const bestHeuristicUrl = extractBestApplicationUrl(item, sourceUrl);
 
+    if (looksLikeNonGrantGuidePage(item, bestHeuristicUrl || sourceUrl)) {
+      return null;
+    }
+
     if (!geminiApiKey || geminiApiKey.trim().length < 5) {
-      return this.fallbackExtract(item, sourceUrl);
+      return this.fallbackExtract(item, sourceUrl, options);
     }
 
     try {
@@ -648,8 +749,11 @@ Reply with ONLY the single best https:// URL for applying or reading official el
         .join('\n');
 
       const prompt = `You are a Principal Grant Director for ${ngoName}.
-Analyze this scraped grant opportunity from "${sourceUrl}" and extract the official parameters.
-CRITICAL URL RULE: Do NOT return a generic homepage (like https://example.org/) or an aggregator page if a specific Apply / Funding / RFP / Guidelines URL is listed below. Pick the deepest official application or RFP link. Never return social media or ad/tracking links.
+Analyze this scraped page from "${sourceUrl}".
+CRITICAL RULES:
+1. Set "isActualGrantCall": false if this is a generic help/get-started guide (like grants.gov/help), FAQ, news article, or directory listing rather than an actual funding opportunity.
+2. Do NOT invent fake amounts or deadlines if it is not a grant call.
+3. For "applicationUrl", pick the deepest official application/RFP URL from the candidate links below (never a homepage, help page, or tracking/social link).
 
 CANDIDATE LINKS FOUND ON PAGE:
 ${candidateListText || 'None extracted'}
@@ -660,13 +764,14 @@ ${rawContent}
 """
 RETURN ONLY A STRICT VALID JSON OBJECT (no markdown backticks):
 {
+  "isActualGrantCall": true,
   "title": "Exact Title of Call for Proposals",
   "funder": "Name of Donor Agency or Foundation",
   "amount": 100000,
   "deadline": "2027-06-30",
-  "category": "Health",
+  "category": "Foundation",
   "applicationUrl": "https://exact-apply-or-rfp-url",
-  "summary": "2-sentence executive summary including eligibility and required submission format (online form, concept note, Excel budget, or full proposal).",
+  "summary": "2-sentence executive summary including eligibility and required submission format.",
   "matchScore": 95,
   "eligibilityStatus": "Eligible",
   "eligibilityCriteria": [
@@ -687,15 +792,26 @@ RETURN ONLY A STRICT VALID JSON OBJECT (no markdown backticks):
         }),
       });
 
-      if (!res.ok) return this.fallbackExtract(item, sourceUrl);
+      if (!res.ok) return this.fallbackExtract(item, sourceUrl, options);
 
       const data = await res.json();
       const parsed = JSON.parse(
         data.candidates?.[0]?.content?.parts?.[0]?.text,
       );
 
+      if (parsed.isActualGrantCall === false) {
+        return null;
+      }
+
       let finalAmt = Number(parsed.amount) || 85000;
       if (finalAmt > 15000000) finalAmt = 2500000;
+
+      if (options?.maxAmount && finalAmt > options.maxAmount) {
+        return null;
+      }
+      if (options?.minAmount && finalAmt < options.minAmount) {
+        return null;
+      }
 
       const geminiUrl = sanitizeGrantUrl(parsed.applicationUrl);
       const finalPortalUrl =
@@ -703,7 +819,15 @@ RETURN ONLY A STRICT VALID JSON OBJECT (no markdown backticks):
           ? geminiUrl
           : bestHeuristicUrl || geminiUrl || sourceUrl;
 
+      if (isDirectoryHubUrl(finalPortalUrl)) {
+        return null;
+      }
+
       const deadline = parsed.deadline || '2027-06-30';
+      const daysLeft = computeDaysLeft(deadline);
+      if (options?.currentOnly !== false && daysLeft < 0) {
+        return null;
+      }
 
       return {
         id: `apify-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -711,10 +835,9 @@ RETURN ONLY A STRICT VALID JSON OBJECT (no markdown backticks):
         funder: cleanFunderName(parsed.funder) || 'International Donor Agency',
         amount: finalAmt,
         deadline,
-        daysLeft: computeDaysLeft(deadline),
+        daysLeft: Math.max(0, daysLeft),
         matchScore: parsed.matchScore || 96,
-        category: (parsed.category as GrantCategory) || 'Foundation',
-        categories: [(parsed.category as GrantCategory) || 'Foundation'],
+        categories: [mapToGrantCategory(parsed.category)],
         summary:
           parsed.summary ||
           'Direct funding call for African grassroots non-profits.',
@@ -724,7 +847,7 @@ RETURN ONLY A STRICT VALID JSON OBJECT (no markdown backticks):
         eligibilityCriteria: parsed.eligibilityCriteria || [],
       };
     } catch {
-      return this.fallbackExtract(item, sourceUrl);
+      return this.fallbackExtract(item, sourceUrl, options);
     }
   },
 };
