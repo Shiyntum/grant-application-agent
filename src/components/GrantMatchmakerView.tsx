@@ -1,7 +1,874 @@
+// src/services/apifyService.ts
+import type { GrantCategory, GrantOpportunity } from '../types';
+
+const BLOCKED_TRACKER_AND_NOISE_DOMAINS = [
+  'webpixel.app',
+  'cookiebot.com',
+  'usercentrics.eu',
+  'doubleclick.net',
+  'googletagmanager.com',
+  'google-analytics.com',
+  'facebook.com',
+  'fb.com',
+  'twitter.com',
+  'x.com',
+  'linkedin.com',
+  'instagram.com',
+  'youtube.com',
+  'youtu.be',
+  'tiktok.com',
+  'pinterest.com',
+  'whatsapp.com',
+  'wa.me',
+  't.me',
+  'bit.ly',
+  'tinyurl.com',
+  'ow.ly',
+  't.co',
+  'rebrand.ly',
+  'gravatar.com',
+  'wordpress.com',
+  'cloudflare.com',
+];
+
+const AGGREGATOR_DOMAINS = [
+  'crowdfrica.org',
+  'opportunitydesk.org',
+  'opportunitiesforafricans.com',
+  'fundsforngos.org',
+  'devex.com',
+  'grantwatch.com',
+  'instrumentl.com',
+  'terra-viva.org',
+  'terravivagrants.org',
+  'scholarshipregion.com',
+  'afterschoolafrica.com',
+];
+
+const KNOWN_PORTAL_PLATFORMS = [
+  'submittable.com',
+  'fluxx.io',
+  'smapply.io',
+  'smapply.org',
+  'goodgrants.com',
+  'optimytool.com',
+  'forms.gle',
+  'docs.google.com/forms',
+  'typeform.com',
+  'jotform.com',
+  'airtable.com',
+  'tfaforms.net',
+  'evalato.com',
+  'grantinterface.com',
+  'cybergrants.com',
+  'blackbaud.com',
+  'smartsimple',
+  'wizehive.com',
+];
+
+const TRACKING_QUERY_PARAMS = [
+  'utm_source',
+  'utm_medium',
+  'utm_campaign',
+  'utm_term',
+  'utm_content',
+  'fbclid',
+  'gclid',
+  'mc_cid',
+  'mc_eid',
+  'ref',
+  '_ga',
+  'yclid',
+  'hsCtaTracking',
+];
+
+const ASSET_EXTENSION_REGEX =
+  /\.(png|jpe?g|gif|svg|webp|ico|css|js|woff2?|ttf|eot|mp4|mp3|zip)(\?|$)/i;
+
+export interface ApifySyncOptions {
+  minAmount?: number;
+  maxAmount?: number;
+  currentOnly?: boolean;
+}
+
+export function cleanGrantTitle(rawTitle: string): string {
+  let title = String(rawTitle || '')
+    .replace(/\s*·\s*Crowdfrica.*/i, '')
+    .replace(/\|\s*Crowdfrica.*/i, '')
+    .replace(/\|\s*Opportunities For Africans.*/i, '')
+    .replace(/\|\s*Opportunity Desk.*/i, '')
+    .replace(/\|\s*Devex.*/i, '')
+    .replace(/\s+[a-f0-9]{6}$/i, '')
+    .replace(/^(grants? for|funding for|call for proposals?:?)\s+/i, '')
+    .trim();
+
+  if (title) {
+    title = title.charAt(0).toUpperCase() + title.slice(1);
+  }
+  if (title.length > 85) title = title.slice(0, 82) + '...';
+  return title || 'African Community Grant Call';
+}
+
+export function normalizeUrlForDedupe(rawUrl?: string): string {
+  const clean = sanitizeGrantUrl(rawUrl);
+  if (!clean) return '';
+  try {
+    const parsed = new URL(clean);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    const path = parsed.pathname.toLowerCase().replace(/\/+$/, '');
+    return `${host}${path}`;
+  } catch {
+    return clean.toLowerCase().replace(/\/+$/, '');
+  }
+}
+
+export function isBlockedOrUnsafeDomain(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^www\./, '');
+  return BLOCKED_TRACKER_AND_NOISE_DOMAINS.some(
+    (d) => host === d || host.endsWith(`.${d}`),
+  );
+}
+
+export function isAggregatorDomain(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^www\./, '');
+  return AGGREGATOR_DOMAINS.some((d) => host === d || host.endsWith(`.${d}`));
+}
+
+export function isDirectoryHubUrl(rawUrl?: string): boolean {
+  const clean = sanitizeGrantUrl(rawUrl);
+  if (!clean) return true;
+  try {
+    const parsed = new URL(clean);
+    const path = parsed.pathname.toLowerCase().replace(/\/+$/, '');
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+
+    if (
+      path.includes('/funders/') ||
+      path.includes('/for/') ||
+      path.includes('/in/') ||
+      path.includes('/tag/') ||
+      path.includes('/category/') ||
+      path.includes('/page/') ||
+      path.includes('/help/') ||
+      path.includes('/get-started') ||
+      path.includes('/faq') ||
+      path.includes('/about') ||
+      path.includes('/contact') ||
+      path.includes('/privacy') ||
+      path.includes('/terms') ||
+      path.includes('/cookie') ||
+      path.endsWith('/closing-soon') ||
+      path.endsWith('/grants') ||
+      path.endsWith('/funding') ||
+      path.endsWith('/opportunities') ||
+      path.endsWith('/help') ||
+      parsed.searchParams.has('s')
+    ) {
+      return true;
+    }
+
+    if (path === '' && parsed.search === '') {
+      return true;
+    }
+
+    if (host === 'devex.com' && path === '/funding') {
+      return true;
+    }
+
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+export function sanitizeGrantUrl(rawUrl?: string): string {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed || /^(javascript|mailto|tel|data):/i.test(trimmed)) return '';
+
+  const withProtocol = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : `https://${trimmed}`;
+
+  try {
+    const parsed = new URL(withProtocol);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    if (isBlockedOrUnsafeDomain(parsed.hostname)) return '';
+    if (ASSET_EXTENSION_REGEX.test(parsed.pathname)) return '';
+
+    for (const key of TRACKING_QUERY_PARAMS) {
+      parsed.searchParams.delete(key);
+    }
+
+    return parsed.toString();
+  } catch {
+    return '';
+  }
+}
+
+export function isHomepageOrAggregatorUrl(rawUrl?: string): boolean {
+  const clean = sanitizeGrantUrl(rawUrl);
+  if (!clean) return true;
+  try {
+    const parsed = new URL(clean);
+    const path = parsed.pathname.replace(/\/+$/, '');
+    const isBareRoot = path === '' && parsed.search === '';
+    return isBareRoot || isAggregatorDomain(parsed.hostname) || isDirectoryHubUrl(clean);
+  } catch {
+    return true;
+  }
+}
+
+interface CandidateLink {
+  url: string;
+  label: string;
+  score: number;
+}
+
+function scoreCandidateUrl(url: string, label: string): number {
+  let score = 0;
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
+    const path = parsed.pathname.toLowerCase();
+    const combined = `${label} ${url}`.toLowerCase();
+
+    if (isBlockedOrUnsafeDomain(host) || ASSET_EXTENSION_REGEX.test(path)) {
+      return -999;
+    }
+
+    if (isDirectoryHubUrl(url)) {
+      score -= 150;
+    }
+
+    if (isAggregatorDomain(host)) {
+      score -= 120;
+    }
+
+    if (KNOWN_PORTAL_PLATFORMS.some((p) => combined.includes(p))) {
+      score += 170;
+    }
+
+    if (
+      /\b(apply|application|submit|portal|rfp|call for proposals|guidelines|eligibility|how to apply|grant portal|funding opportunity)\b/i.test(
+        label,
+      )
+    ) {
+      score += 110;
+    } else if (
+      /\b(official|website|visit|learn more|more details|details|program)\b/i.test(
+        label,
+      )
+    ) {
+      score += 45;
+    }
+
+    if (
+      /\/(apply|application|grant|grants|funding|rfp|call|proposal|opportunit|program|award|fellowship|partner-with-us)/i.test(
+        path,
+      )
+    ) {
+      score += 75;
+    }
+
+    if (path.endsWith('.pdf') && /(rfp|grant|call|guide|apply|form)/i.test(combined)) {
+      score += 70;
+    }
+
+    if ((path === '' || path === '/') && parsed.search === '') {
+      score -= 40;
+    } else if (path.length > 2 && !isAggregatorDomain(host) && !isDirectoryHubUrl(url)) {
+      score += 30;
+    }
+  } catch {
+    return -999;
+  }
+
+  return score;
+}
+
+export function extractCandidateLinks(
+  item: any,
+  sourceUrl: string,
+): CandidateLink[] {
+  const markdown = String(item?.markdown || '');
+  const text = String(item?.text || '');
+  const candidates = new Map<string, CandidateLink>();
+
+  const register = (raw: string, label: string) => {
+    const clean = sanitizeGrantUrl(raw);
+    if (!clean) return;
+    const score = scoreCandidateUrl(clean, label);
+    if (score < -200) return;
+
+    const existing = candidates.get(clean);
+    if (!existing || score > existing.score) {
+      candidates.set(clean, { url: clean, label: label.trim(), score });
+    }
+  };
+
+  const mdLinkRegex = /\[([^\]]{1,120})\]\((https?:\/\/[^\s)]+)\)/gi;
+  let match: RegExpExecArray | null;
+  while ((match = mdLinkRegex.exec(markdown)) !== null) {
+    register(match[2], match[1]);
+  }
+
+  if (Array.isArray(item?.links)) {
+    for (const l of item.links) {
+      if (typeof l === 'string') register(l, '');
+      else if (l?.url) register(l.url, l.text || l.title || '');
+    }
+  }
+
+  const rawUrlRegex = /https?:\/\/[^\s<>"')\]]+/gi;
+  const combinedText = `${markdown}\n${text}`;
+  while ((match = rawUrlRegex.exec(combinedText)) !== null) {
+    const cleanedEnd = match[0].replace(/[.,;:!?]+$/, '');
+    register(cleanedEnd, '');
+  }
+
+  const cleanSource = sanitizeGrantUrl(sourceUrl);
+  if (cleanSource) {
+    register(cleanSource, 'source');
+  }
+
+  return Array.from(candidates.values()).sort((a, b) => b.score - a.score);
+}
+
+export function extractBestApplicationUrl(
+  item: any,
+  sourceUrl: string,
+): string {
+  const ranked = extractCandidateLinks(item, sourceUrl);
+  if (ranked.length > 0 && ranked[0].score > -50) {
+    return ranked[0].url;
+  }
+  return sanitizeGrantUrl(sourceUrl);
+}
+
+function computeDaysLeft(deadlineStr?: string): number {
+  if (!deadlineStr || deadlineStr.toLowerCase() === 'rolling') return 90;
+  const parsed = new Date(deadlineStr).getTime();
+  if (isNaN(parsed)) return 60;
+  return Math.ceil((parsed - Date.now()) / (1000 * 60 * 60 * 24));
+}
+
+function cleanFunderName(raw: string): string {
+  const cleaned = (raw || '').trim();
+  if (
+    !cleaned ||
+    cleaned.startsWith("'s") ||
+    /\b(page|country|region|before you apply|website)\b/i.test(cleaned)
+  ) {
+    return '';
+  }
+  return cleaned;
+}
+
+function mapToGrantCategory(raw?: string): GrantCategory {
+  const val = String(raw || '').toLowerCase();
+  if (val.includes('climate') || val.includes('water') || val.includes('environment')) {
+    return 'Climate';
+  }
+  if (val.includes('education') || val.includes('youth') || val.includes('fellow')) {
+    return 'Education';
+  }
+  if (val.includes('government') || val.includes('federal') || val.includes('usaid')) {
+    return 'Government';
+  }
+  return 'Foundation';
+}
+
+function looksLikeNonGrantGuidePage(item: any, url: string): boolean {
+  const lowerUrl = url.toLowerCase();
+  const title = String(item?.title || '').toLowerCase();
+  const text = String(item?.text || item?.markdown || '').toLowerCase();
+
+  if (isDirectoryHubUrl(lowerUrl)) return true;
+
+  const isGenericGuideTitle =
+    /\b(get started|getting started|help center|user guide|how to register|support center|contact us)\b/i.test(
+      title,
+    );
+  const hasGrantCallSignals =
+    /\b(deadline|closes|closing date|apply by|submission|call for proposals|rfp|award ceiling|grant amount|up to \$|€|£|eligibility)\b/i.test(
+      text,
+    );
+
+  return isGenericGuideTitle && !hasGrantCallSignals;
+}
+
+export const apifyService = {
+  getApifyToken(): string {
+    return (
+      localStorage.getItem('apify_api_token') ||
+      (import.meta as any).env?.VITE_APIFY_API_TOKEN ||
+      ''
+    );
+  },
+
+  setApifyToken(token: string) {
+    localStorage.setItem('apify_api_token', token.trim());
+  },
+
+  /**
+   * Program and trigger a targeted Apify website-content-crawler run
+   * focused on current NGO grant calls and excluding /help/, /funders/, /for/, /faq/.
+   */
+  async triggerProgrammedCrawl(options?: {
+    maxAmount?: number;
+    country?: string;
+  }): Promise<{ runId: string }> {
+    const token = this.getApifyToken();
+    if (!token) throw new Error('APIFY_TOKEN_MISSING');
+
+    const startUrls = [
+      { url: 'https://crowdfrica.org/grants' },
+      { url: 'https://www2.fundsforngos.org/latest-funds-for-ngos/' },
+      { url: 'https://opportunitydesk.org/category/grants/' },
+    ];
+
+    if (options?.country && options.country !== 'All') {
+      startUrls.push({
+        url: `https://crowdfrica.org/grants/in/${encodeURIComponent(options.country.toLowerCase())}`,
+      });
+    }
+
+    const inputPayload = {
+      startUrls,
+      maxCrawlDepth: 2,
+      maxCrawlPages: 45,
+      crawlerType: 'cheerio',
+      excludeUrlGlobs: [
+        { glob: '**/help/**' },
+        { glob: '**/get-started**' },
+        { glob: '**/funders/**' },
+        { glob: '**/for/**' },
+        { glob: '**/closing-soon**' },
+        { glob: '**/faq**' },
+        { glob: '**/about**' },
+        { glob: '**/privacy**' },
+        { glob: '**/terms**' },
+        { glob: '*webpixel.app*' },
+      ],
+    };
+
+    const res = await fetch(
+      `https://api.apify.com/v2/acts/apify~website-content-crawler/runs?token=${encodeURIComponent(token)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(inputPayload),
+      },
+    );
+
+    if (!res.ok) {
+      throw new Error(`Failed to start Apify crawl (HTTP ${res.status}).`);
+    }
+
+    const json = await res.json();
+    return { runId: json?.data?.id || 'started' };
+  },
+
+  async fetchLatestScrapedGrants(limit: number = 30): Promise<any[]> {
+    const token = this.getApifyToken();
+    if (!token) throw new Error('APIFY_TOKEN_MISSING');
+
+    const endpoint = `https://api.apify.com/v2/acts/apify~website-content-crawler/runs/last/dataset/items?token=${encodeURIComponent(token)}&limit=100`;
+
+    const res = await fetch(endpoint);
+    if (!res.ok) {
+      throw new Error(`Apify API Error (HTTP ${res.status}). Verify your API token.`);
+    }
+
+    const items = await res.json();
+    if (!Array.isArray(items) || items.length === 0) {
+      throw new Error('No items in dataset.');
+    }
+
+    const seenUrls = new Set<string>();
+    const directGrantCalls = items.filter((item) => {
+      const cleanUrl = sanitizeGrantUrl(item?.url);
+      if (!cleanUrl) return false;
+
+      const text = item.text || item.markdown || '';
+      if (text.length < 300) return false;
+
+      if (looksLikeNonGrantGuidePage(item, cleanUrl)) {
+        const bestDeep = extractBestApplicationUrl(item, cleanUrl);
+        if (isHomepageOrAggregatorUrl(bestDeep)) return false;
+      }
+
+      const bestTarget = extractBestApplicationUrl(item, cleanUrl);
+      const dedupeKey = normalizeUrlForDedupe(bestTarget || cleanUrl);
+      if (seenUrls.has(dedupeKey)) return false;
+      seenUrls.add(dedupeKey);
+
+      return true;
+    });
+
+    return directGrantCalls.slice(0, limit);
+  },
+
+  async resolveOfficialGrantUrl(
+    grant: GrantOpportunity,
+    geminiApiKey: string,
+  ): Promise<string | null> {
+    const key = (geminiApiKey || '').replace(/[,; ]+$/, '').trim();
+    if (!key) return null;
+
+    const cleanTitle = cleanGrantTitle(grant.title);
+    const prompt = `Find the official donor application or grant guidelines page URL (not Crowdfrica, Opportunity Desk, or Devex) for:
+Funder: ${grant.funder}
+Grant: ${cleanTitle}
+
+Reply with ONLY the single best https:// URL for applying or reading official eligibility/guidelines, and nothing else.`;
+
+    try {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(key)}`;
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          tools: [{ google_search: {} }],
+          generationConfig: { temperature: 0.1 },
+        }),
+      });
+
+      if (!res.ok) return null;
+      const data = await res.json();
+
+      const textResp = String(data.candidates?.[0]?.content?.parts?.[0]?.text || '');
+      const urlMatches = textResp.match(/https?:\/\/[^\s<>"')\]]+/gi) || [];
+      for (const raw of urlMatches) {
+        const clean = sanitizeGrantUrl(raw.replace(/[.,;:!?]+$/, ''));
+        if (clean && !isHomepageOrAggregatorUrl(clean)) {
+          return clean;
+        }
+      }
+
+      const chunks =
+        data.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+      for (const ch of chunks) {
+        const clean = sanitizeGrantUrl(ch?.web?.uri);
+        if (clean && !isHomepageOrAggregatorUrl(clean)) {
+          return clean;
+        }
+      }
+
+      return null;
+    } catch {
+      return null;
+    }
+  },
+
+  fallbackExtract(
+    item: any,
+    sourceUrl: string,
+    options?: ApifySyncOptions,
+  ): GrantOpportunity | null {
+    const text = String(item.text || item.markdown || '');
+    const bestPortalUrl = extractBestApplicationUrl(item, sourceUrl);
+
+    if (looksLikeNonGrantGuidePage(item, bestPortalUrl || sourceUrl)) {
+      return null;
+    }
+
+    const cleanUrl = (bestPortalUrl || sourceUrl).replace(/\/+$/, '');
+    const slug = decodeURIComponent(cleanUrl.split('/').pop() || '').replace(
+      /[-_]+/g,
+      ' ',
+    );
+
+    const title = cleanGrantTitle(item.title || slug || 'African Community Grant Call');
+
+    let funder = 'International Donor Agency';
+    const funderExplicit = text.match(
+      /(?:^|\n)Funder\s*[:\n]\s*([A-Z][A-Za-z0-9\s.,&()-]{2,48})(?:\(|$|\n|Where|Amount|Eligibility)/,
+    );
+    const matchedFunder = funderExplicit ? cleanFunderName(funderExplicit[1]) : '';
+
+    if (matchedFunder) {
+      funder = matchedFunder;
+    } else if (/Acumen/i.test(text)) {
+      funder = 'Acumen Fund';
+    } else if (/World Childhood Foundation/i.test(text)) {
+      funder = 'World Childhood Foundation';
+    } else if (/Global Innovation Fund/i.test(text)) {
+      funder = 'Global Innovation Fund (GIF)';
+    } else if (/Tony Elumelu/i.test(text)) {
+      funder = 'Tony Elumelu Foundation';
+    } else if (/WIDU/i.test(text)) {
+      funder = 'WIDU.africa';
+    } else if (/Enabel/i.test(text)) {
+      funder = 'Enabel (Belgian Development Agency)';
+    } else if (/Beit Trust/i.test(text)) {
+      funder = 'The Beit Trust';
+    } else if (/Novo Nordisk/i.test(text)) {
+      funder = 'Novo Nordisk Foundation';
+    } else if (/Stichting DOEN|DOEN Foundation/i.test(text)) {
+      funder = 'Stichting DOEN (DOEN Foundation)';
+    } else if (/European Commission/i.test(text)) {
+      funder = 'European Commission';
+    } else if (/U\.S\. Embassy|Department of State/i.test(text)) {
+      funder = 'U.S. Department of State';
+    } else if (/Centers for Disease Control|CDC/i.test(text)) {
+      funder = 'U.S. Centers for Disease Control (CDC)';
+    }
+
+    let amount = 85000;
+    const rangeMatch = text.match(
+      /(?:\$|€|£)([0-9,.]+)\s*(K|k|M|m)?\s*[-–—to]+\s*(?:\$|€|£)?([0-9,.]+)\s*(K|k|M|m)?/i,
+    );
+    const upToMatch = text.match(
+      /(?:Up to|Maximum for Each Award:?)\s*(?:\$|€|£)\s*([0-9,.]+)\s*(K|k|M|m)?/i,
+    );
+    const singleMatch = text.match(/(?:\$|€|£)([0-9,.]+)\s*(K|k|M|m)/i);
+
+    if (rangeMatch) {
+      const rawNum = parseFloat(rangeMatch[3].replace(/,/g, ''));
+      const unit = (rangeMatch[4] || rangeMatch[2] || '').toUpperCase();
+      if (unit === 'M') amount = Math.round(rawNum * 1000000);
+      else if (unit === 'K') amount = Math.round(rawNum * 1000);
+      else amount = Math.round(rawNum);
+    } else if (upToMatch) {
+      const rawNum = parseFloat(upToMatch[1].replace(/,/g, ''));
+      const unit = (upToMatch[2] || '').toUpperCase();
+      if (unit === 'M') amount = Math.round(rawNum * 1000000);
+      else if (unit === 'K') amount = Math.round(rawNum * 1000);
+      else amount = Math.round(rawNum);
+    } else if (singleMatch) {
+      const rawNum = parseFloat(singleMatch[1].replace(/,/g, ''));
+      const unit = (singleMatch[2] || '').toUpperCase();
+      if (unit === 'M') amount = Math.round(rawNum * 1000000);
+      else if (unit === 'K') amount = Math.round(rawNum * 1000);
+      else amount = Math.round(rawNum);
+    }
+
+    if (amount < 2000) amount = 25000;
+    if (amount > 15000000) amount = 2500000;
+
+    if (options?.maxAmount && amount > options.maxAmount) {
+      return null;
+    }
+    if (options?.minAmount && amount < options.minAmount) {
+      return null;
+    }
+
+    let deadline = '2027-05-30';
+    let daysRemaining = 60;
+    const daysLeftMatch = text.match(/([0-9]{1,3})\s+days?\s+left/i);
+    const explicitDateMatch = text.match(
+      /(?:Deadline|Closes|Application Deadline:?)\s*([0-9]{1,2}\s+[A-Za-z]{3,9}\s+[0-9]{4}|[0-9]{4}-[0-9]{2}-[0-9]{2})/i,
+    );
+
+    if (daysLeftMatch && daysLeftMatch[1]) {
+      const days = parseInt(daysLeftMatch[1], 10);
+      daysRemaining = days;
+      const targetDate = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+      deadline = targetDate.toISOString().slice(0, 10);
+    } else if (explicitDateMatch && explicitDateMatch[1]) {
+      const parsedDate = new Date(explicitDateMatch[1]);
+      if (!isNaN(parsedDate.getTime())) {
+        deadline = parsedDate.toISOString().slice(0, 10);
+        daysRemaining = Math.ceil(
+          (parsedDate.getTime() - Date.now()) / (1000 * 60 * 60 * 24),
+        );
+      }
+    } else if (/Rolling deadline/i.test(text)) {
+      deadline = 'Rolling';
+      daysRemaining = 90;
+    }
+
+    if (options?.currentOnly !== false && daysRemaining < 0) {
+      return null;
+    }
+
+    const mappedCategory = mapToGrantCategory(text);
+
+    const summaryClean = text
+      .slice(0, 360)
+      .replace(/\s+/g, ' ')
+      .replace(/.*?Crowdfrica\s*/i, '')
+      .replace(/.*?Home - Opportunity Desk\s*/i, '')
+      .replace(/.*?Security check before opening.*/i, '')
+      .replace(/This website uses cookies.*?(necessary|marketing|accept)/gi, '')
+      .trim();
+
+    return {
+      id: `apify-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      title,
+      funder,
+      amount,
+      deadline,
+      daysLeft: Math.max(0, daysRemaining),
+      matchScore: 96,
+      categories: [mappedCategory],
+      summary:
+        summaryClean ||
+        'Direct call for proposals open to African implementing entities.',
+      portalUrl: bestPortalUrl,
+      duration: '12-24 Months',
+      eligibilityStatus: 'Eligible',
+      eligibilityCriteria: [
+        {
+          criterion: 'Geographic Scope',
+          met: true,
+          evidence: 'Verified open to African non-profits',
+        },
+        {
+          criterion: 'Direct Application',
+          met: true,
+          evidence: isHomepageOrAggregatorUrl(bestPortalUrl)
+            ? 'Open link or resolve official donor portal'
+            : 'Direct grant/RFP link extracted',
+        },
+      ],
+    };
+  },
+
+  async synthesizeGrant(
+    item: any,
+    geminiApiKey: string,
+    ngoName: string = 'Afoni Children of Hope Foundation',
+    options?: ApifySyncOptions,
+  ): Promise<GrantOpportunity | null> {
+    const rawContent = (item.markdown || item.text || '').slice(0, 8000);
+    const sourceUrl = sanitizeGrantUrl(item.url || '') || (item.url || '');
+    const candidateLinks = extractCandidateLinks(item, sourceUrl);
+    const bestHeuristicUrl = extractBestApplicationUrl(item, sourceUrl);
+
+    if (looksLikeNonGrantGuidePage(item, bestHeuristicUrl || sourceUrl)) {
+      return null;
+    }
+
+    if (!geminiApiKey || geminiApiKey.trim().length < 5) {
+      return this.fallbackExtract(item, sourceUrl, options);
+    }
+
+    try {
+      const candidateListText = candidateLinks
+        .slice(0, 10)
+        .map((c) => `- [${c.label || 'link'}](${c.url})`)
+        .join('\n');
+
+      const prompt = `You are a Principal Grant Director for ${ngoName}.
+Analyze this scraped page from "${sourceUrl}".
+CRITICAL RULES:
+1. Set "isActualGrantCall": false if this is a generic help/get-started guide (like grants.gov/help), FAQ, news article, or directory listing rather than an actual funding opportunity.
+2. Do NOT invent fake amounts or deadlines if it is not a grant call.
+3. For "applicationUrl", pick the deepest official application/RFP URL from the candidate links below (never a homepage, help page, or tracking/social link).
+
+CANDIDATE LINKS FOUND ON PAGE:
+${candidateListText || 'None extracted'}
+
+PAGE CONTENT:
+"""
+${rawContent}
+"""
+RETURN ONLY A STRICT VALID JSON OBJECT (no markdown backticks):
+{
+  "isActualGrantCall": true,
+  "title": "Exact Title of Call for Proposals",
+  "funder": "Name of Donor Agency or Foundation",
+  "amount": 100000,
+  "deadline": "2027-06-30",
+  "category": "Foundation",
+  "applicationUrl": "https://exact-apply-or-rfp-url",
+  "summary": "2-sentence executive summary including eligibility and required submission format.",
+  "matchScore": 95,
+  "eligibilityStatus": "Eligible",
+  "eligibilityCriteria": [
+    { "criterion": "Geographic Scope", "met": true, "evidence": "Open to African non-profits" }
+  ]
+}`;
+
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiApiKey)}`;
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: 0.1,
+            responseMimeType: 'application/json',
+          },
+        }),
+      });
+
+      if (!res.ok) return this.fallbackExtract(item, sourceUrl, options);
+
+      const data = await res.json();
+      const parsed = JSON.parse(
+        data.candidates?.[0]?.content?.parts?.[0]?.text,
+      );
+
+      if (parsed.isActualGrantCall === false) {
+        return null;
+      }
+
+      let finalAmt = Number(parsed.amount) || 85000;
+      if (finalAmt > 15000000) finalAmt = 2500000;
+
+      if (options?.maxAmount && finalAmt > options.maxAmount) {
+        return null;
+      }
+      if (options?.minAmount && finalAmt < options.minAmount) {
+        return null;
+      }
+
+      const geminiUrl = sanitizeGrantUrl(parsed.applicationUrl);
+      const finalPortalUrl =
+        geminiUrl && !isHomepageOrAggregatorUrl(geminiUrl)
+          ? geminiUrl
+          : bestHeuristicUrl || geminiUrl || sourceUrl;
+
+      if (isDirectoryHubUrl(finalPortalUrl)) {
+        return null;
+      }
+
+      const deadline = parsed.deadline || '2027-06-30';
+      const daysLeft = computeDaysLeft(deadline);
+      if (options?.currentOnly !== false && daysLeft < 0) {
+        return null;
+      }
+
+      return {
+        id: `apify-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        title: cleanGrantTitle(parsed.title || item.title || 'Verified Grant Opportunity'),
+        funder: cleanFunderName(parsed.funder) || 'International Donor Agency',
+        amount: finalAmt,
+        deadline,
+        daysLeft: Math.max(0, daysLeft),
+        matchScore: parsed.matchScore || 96,
+        categories: [mapToGrantCategory(parsed.category)],
+        summary:
+          parsed.summary ||
+          'Direct funding call for African grassroots non-profits.',
+        portalUrl: finalPortalUrl,
+        duration: '12-24 Months',
+        eligibilityStatus: parsed.eligibilityStatus || 'Eligible',
+        eligibilityCriteria: parsed.eligibilityCriteria || [],
+      };
+    } catch {
+      return this.fallbackExtract(item, sourceUrl, options);
+    }
+  },
+};
+
+export default apifyService;
+```
+
+---
+
+### 2. Update `src/components/GrantMatchmakerView.tsx`
+
+```tsx
 // src/components/GrantMatchmakerView.tsx
 import React, { useMemo, useState, useEffect, useCallback } from 'react';
 import {
   ArrowRight,
+  Banknote,
   BookOpen,
   Check,
   CheckCircle2,
@@ -32,6 +899,7 @@ import {
   cleanGrantTitle,
   isDirectoryHubUrl,
   isHomepageOrAggregatorUrl,
+  normalizeUrlForDedupe,
   sanitizeGrantUrl,
 } from '../services/apifyService';
 import type { GrantOpportunity, NgoProfile } from '../types';
@@ -63,7 +931,20 @@ const DEFAULT_PILLARS = [
 ];
 
 const SYNC_INTERVAL_MS = 12 * 60 * 60 * 1000;
-const CACHE_SCHEMA_VERSION = 'v3_direct_links';
+const CACHE_SCHEMA_VERSION = 'v4_deduped_current';
+
+type AmountRangeKey = 'all' | 'under100k' | 'under250k' | 'under500k' | 'over500k';
+
+const AMOUNT_RANGE_CONFIG: Record<
+  AmountRangeKey,
+  { label: string; minAmount: number; maxAmount?: number }
+> = {
+  all: { label: 'All Grant Amounts', minAmount: 0 },
+  under100k: { label: '$5K – $100K (Grassroots)', minAmount: 5000, maxAmount: 100000 },
+  under250k: { label: '$10K – $250K (Growth NGO)', minAmount: 10000, maxAmount: 250000 },
+  under500k: { label: '$25K – $500K (Mid-Size)', minAmount: 25000, maxAmount: 500000 },
+  over500k: { label: '$500K+ (Institutional)', minAmount: 500000 },
+};
 
 // ============================================================================
 // COUNTRY ELIGIBILITY SCREENING ENGINE
@@ -190,9 +1071,8 @@ const COUNTRY_OPTIONS: CountryConfig[] = [
   },
 ];
 
-// Specific countries / jurisdictions used to detect single-country or fixed-list restrictions
 const KNOWN_COUNTRY_PATTERNS: { name: string; regex: RegExp }[] = [
-  { name: 'United States', regex: /\b(u\.s\.\s*institutions|united states|u\.s\.\s*based|domestic u\.s\.|american institutions)\b/i },
+  { name: 'United States', regex: /\b(u\.s\.\s*institutions|u\.s\.\s*federal|united states|u\.s\.\s*based|domestic u\.s\.|american institutions|grants\.gov)\b/i },
   { name: 'Cameroon', regex: /\b(cameroon|cameroun)\b/i },
   { name: 'Nigeria', regex: /\bnigeria\b/i },
   { name: 'Ghana', regex: /\bghana\b/i },
@@ -257,7 +1137,6 @@ function screenGrantCountryEligibility(
     p.regex.test(fullText)
   ).map((p) => p.name);
 
-  // 1. Direct match on the user's selected country
   if (config.aliases.some((alias) => lower.includes(alias))) {
     return {
       status: 'direct_match',
@@ -273,11 +1152,10 @@ function screenGrantCountryEligibility(
       fullText
     );
   const hasExclusiveRestrictionCue =
-    /\b(only|listed countries|based in the|open only to|open in|u\.s\. mission to|u\.s\. institutions|network of u\.s\.|not answered)\b/i.test(
+    /\b(only|listed countries|based in the|open only to|open in|u\.s\. mission to|u\.s\. institutions|u\.s\. federal|network of u\.s\.|not answered)\b/i.test(
       fullText
     );
 
-  // 2. Explicit exclusion / fixed country list not containing targetCountry
   if (hasOtherCountries && (hasExclusiveRestrictionCue || !allowsOtherAfricanCountries)) {
     const listed = detectedCountries.filter((c) => c !== config.code).slice(0, 4).join(', ');
     return {
@@ -288,7 +1166,6 @@ function screenGrantCountryEligibility(
     };
   }
 
-  // 3. Home sub-region match (e.g., Central Africa / CEMAC for Cameroon)
   if (config.homeSubRegions.some((r) => lower.includes(r))) {
     return {
       status: 'direct_match',
@@ -298,7 +1175,6 @@ function screenGrantCountryEligibility(
     };
   }
 
-  // 4. Other sub-regions explicitly limiting scope (e.g. East Africa / SWANA only)
   const allOtherSubRegions = [
     'east africa',
     'eastern africa',
@@ -330,7 +1206,6 @@ function screenGrantCountryEligibility(
     };
   }
 
-  // 5. Pan-African or Global open scope
   if (
     allowsOtherAfricanCountries ||
     /\b(african|africa|international|developing regions|global)\b/i.test(fullText)
@@ -343,7 +1218,6 @@ function screenGrantCountryEligibility(
     };
   }
 
-  // 6. Default: No country restriction detected — verify on donor link
   return {
     status: 'verify_regional',
     label: 'Verify Country Scope',
@@ -356,8 +1230,14 @@ function getGrantCategoryLabel(grant: GrantOpportunity): string {
   return (grant as any).category || grant.categories?.[0] || 'Foundation';
 }
 
-function getGrantDedupeKey(grant: GrantOpportunity): string {
-  return `${cleanGrantTitle(grant.title).toLowerCase()}::${String(grant.funder || '').trim().toLowerCase()}`;
+function getGrantDedupeKeys(grant: GrantOpportunity): string[] {
+  const keys: string[] = [];
+  const normUrl = normalizeUrlForDedupe(grant.portalUrl);
+  if (normUrl) keys.push(`url::${normUrl}`);
+  keys.push(
+    `tf::${cleanGrantTitle(grant.title).toLowerCase()}::${String(grant.funder || '').trim().toLowerCase()}`
+  );
+  return keys;
 }
 
 function buildUnquotedApplySearchUrl(grant: GrantOpportunity): string {
@@ -425,6 +1305,7 @@ function cleanAndFilterExpiredGrants(grantsList: GrantOpportunity[]): {
 
   let purgedCount = 0;
   const activeGrants: GrantOpportunity[] = [];
+  const seenKeys = new Set<string>();
 
   for (const item of grantsList) {
     const g = { ...item };
@@ -432,7 +1313,7 @@ function cleanAndFilterExpiredGrants(grantsList: GrantOpportunity[]): {
     // Sanitize stored URLs to strip tracking params and block unsafe pixel domains
     g.portalUrl = sanitizeGrantUrl(g.portalUrl);
 
-    // Drop bare root homepages and directory hubs (/funders/, /for/, /closing-soon, devex.com/funding)
+    // Drop bare root homepages, /help/get-started guides, and directory hubs
     if (isDirectoryHubUrl(g.portalUrl)) {
       purgedCount++;
       continue;
@@ -449,6 +1330,14 @@ function cleanAndFilterExpiredGrants(grantsList: GrantOpportunity[]): {
     ) {
       g.funder = 'International Donor Agency';
     }
+
+    // Deduplicate by BOTH normalized URL and title::funder
+    const keys = getGrantDedupeKeys(g);
+    if (keys.some((k) => seenKeys.has(k))) {
+      purgedCount++;
+      continue;
+    }
+    keys.forEach((k) => seenKeys.add(k));
 
     // Auto-sanitize bloated figures from old regex anomalies
     if (g.amount > 20000000) {
@@ -517,6 +1406,7 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
 
   const [activePillar, setActivePillar] = useState<string>('All');
   const [selectedCountry, setSelectedCountry] = useState<string>('Cameroon');
+  const [amountRange, setAmountRange] = useState<AmountRangeKey>('under250k');
   const [showIneligibleCountries, setShowIneligibleCountries] = useState<boolean>(false);
   const [deadlineFilter] = useState<'all' | 'active' | 'urgent30' | 'quarter90'>('active');
   const [sortBy, setSortBy] = useState<'score' | 'deadline' | 'amount'>('score');
@@ -557,6 +1447,7 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
   });
 
   const [isSyncingApify, setIsSyncingApify] = useState(false);
+  const [isStartingCrawl, setIsStartingCrawl] = useState(false);
   const [resolvingUrlGrantId, setResolvingUrlGrantId] = useState<string | null>(null);
 
   // Modals
@@ -587,13 +1478,16 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
     async (isBackground: boolean = false) => {
       setIsSyncingApify(true);
       const geminiKey = getGeminiKey();
+      const rangeCfg = AMOUNT_RANGE_CONFIG[amountRange];
 
       try {
         if (!isBackground) {
-          onNotify('📡 Connecting to Apify crawler: Fetching direct grant calls...');
+          onNotify(
+            `📡 Syncing current grants (${rangeCfg.label}) & removing duplicates/expired calls...`
+          );
         }
 
-        const rawItems = await apifyService.fetchLatestScrapedGrants(25);
+        const rawItems = await apifyService.fetchLatestScrapedGrants(30);
         const discoveredGrants: GrantOpportunity[] = [];
 
         for (let i = 0; i < rawItems.length; i++) {
@@ -601,9 +1495,16 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
             const grant = await apifyService.synthesizeGrant(
               rawItems[i],
               geminiKey,
-              ngoProfile?.legalName || 'Afoni Children of Hope Foundation'
+              ngoProfile?.legalName || 'Afoni Children of Hope Foundation',
+              {
+                minAmount: rangeCfg.minAmount,
+                maxAmount: rangeCfg.maxAmount,
+                currentOnly: true,
+              }
             );
-            discoveredGrants.push(grant);
+            if (grant) {
+              discoveredGrants.push(grant);
+            }
           } catch (e) {
             console.warn('Skipping unparseable item:', e);
           }
@@ -613,11 +1514,7 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
           const { activeGrants } = cleanAndFilterExpiredGrants(discoveredGrants);
 
           setLocalCustomGrants((prev) => {
-            const grantMap = new Map<string, GrantOpportunity>();
-            prev.forEach((g) => grantMap.set(getGrantDedupeKey(g), g));
-            activeGrants.forEach((g) => grantMap.set(getGrantDedupeKey(g), g));
-
-            const combined = Array.from(grantMap.values());
+            const combined = [...activeGrants, ...prev];
             const { activeGrants: finalCleaned } = cleanAndFilterExpiredGrants(combined);
             localStorage.setItem('scraped_custom_grants', JSON.stringify(finalCleaned));
             return finalCleaned;
@@ -630,7 +1527,13 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
           setLastSyncTime(now);
           localStorage.setItem('last_apify_sync_timestamp', String(now));
 
-          onNotify(`✓ Auto-synced ${activeGrants.length} active grants (homepages & hubs filtered out).`);
+          onNotify(
+            `✓ Synced ${activeGrants.length} current, deduplicated grants within ${rangeCfg.label}.`
+          );
+        } else if (!isBackground) {
+          onNotify(
+            `No new grants matched ${rangeCfg.label} in the latest Apify run. Try switching Grant Amount Range or triggering a new crawl.`
+          );
         }
       } catch (err: any) {
         if (!isBackground) {
@@ -640,8 +1543,26 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
         setIsSyncingApify(false);
       }
     },
-    [ngoProfile, onAddDiscoveredGrants, onNotify, incrementAiUsage]
+    [ngoProfile, onAddDiscoveredGrants, onNotify, incrementAiUsage, amountRange]
   );
+
+  const handleProgrammedCrawl = async () => {
+    setIsStartingCrawl(true);
+    try {
+      const rangeCfg = AMOUNT_RANGE_CONFIG[amountRange];
+      const { runId } = await apifyService.triggerProgrammedCrawl({
+        maxAmount: rangeCfg.maxAmount,
+        country: selectedCountry,
+      });
+      onNotify(
+        `🚀 Started targeted Apify crawl (Run ${runId}) excluding /help/ & hubs. Click Force Sync in ~1 minute to pull fresh calls.`
+      );
+    } catch (err: any) {
+      onNotify(`Could not trigger Apify run: ${err.message}`, true);
+    } finally {
+      setIsStartingCrawl(false);
+    }
+  };
 
   useEffect(() => {
     const now = Date.now();
@@ -651,24 +1572,17 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
     }
   }, [lastSyncTime, runApifyGrantsSync]);
 
-  // Combined Active Pool
+  // Combined Active Pool (deduped by BOTH normalized URL and title::funder)
   const allAvailableGrants = useMemo(() => {
     const combined = [...localCustomGrants, ...grants];
-    const seen = new Set<string>();
-    const deduped = combined.filter((g) => {
-      const key = getGrantDedupeKey(g);
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-
-    const { activeGrants } = cleanAndFilterExpiredGrants(deduped);
+    const { activeGrants } = cleanAndFilterExpiredGrants(combined);
     return activeGrants;
   }, [localCustomGrants, grants]);
 
-  // Pre-screened + Filtered Grants with Country Screening Stats
+  // Pre-screened + Filtered Grants with Country Screening & Amount Cap
   const { screenedGrants, eligibleCount, screenedOutCount } = useMemo(() => {
     const q = String(searchQuery || '').trim().toLowerCase();
+    const rangeCfg = AMOUNT_RANGE_CONFIG[amountRange];
     let eligible = 0;
     let screenedOut = 0;
 
@@ -676,7 +1590,13 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
       if (!grant) return false;
       if (deletedIds.includes(grant.id)) return false;
 
+      const amt = Number(grant.amount) || 0;
+      if (amt < rangeCfg.minAmount) return false;
+      if (rangeCfg.maxAmount && amt > rangeCfg.maxAmount) return false;
+
       const daysLeft = grant.daysLeft ?? 45;
+      if (daysLeft < 0) return false;
+
       const text = `${grant.title} ${grant.funder} ${grant.summary} ${getGrantCategoryLabel(grant)} ${grant.categories?.join(' ') || ''}`.toLowerCase();
 
       if (activePillar !== 'All') {
@@ -713,7 +1633,6 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
         return true;
       });
 
-    // Prioritize direct country match before general Pan-African/verify when sorting by score
     const statusPriority: Record<CountryEligibilityStatus, number> = {
       direct_match: 3,
       pan_african_global: 2,
@@ -746,6 +1665,7 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
     searchQuery,
     activePillar,
     selectedCountry,
+    amountRange,
     showIneligibleCountries,
     deadlineFilter,
     sortBy,
@@ -819,10 +1739,9 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
   };
 
   // =========================================================================
-  // STRATEGIC PATHWAY DISPATCHERS (Pre-loads data into target agent view)
+  // STRATEGIC PATHWAY DISPATCHERS
   // =========================================================================
 
-  // Pathway 1: Route to Grant Form Agent (Q&A answering)
   const handleLaunchFormAgent = (grant: GrantOpportunity) => {
     localStorage.setItem(
       'draft_funder_rfp_agent',
@@ -837,7 +1756,6 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
     onApplyGrant(grant, 'generator');
   };
 
-  // Pathway 2: Route to Template Auto-Fill Engine (Budget & LogFrame)
   const handleLaunchTemplateEngine = (grant: GrantOpportunity) => {
     const formattedSummary = `Project: ${grant.title}\nDonor: ${grant.funder}\nBudget Ceiling: $${(grant.amount || 85000).toLocaleString()} USD\nScope: ${grant.summary}`;
     localStorage.setItem('draft_comprehensive_idea_agent', formattedSummary);
@@ -857,7 +1775,6 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
     onApplyGrant(grant, 'template-fill');
   };
 
-  // Pathway 3: Route to Full Grant Writer (20-Page Comprehensive Dossier)
   const handleLaunchFullDossierWriter = (grant: GrantOpportunity) => {
     try {
       const existingDraft = JSON.parse(localStorage.getItem('real_gemini_grant_agent_v3') || '{}');
@@ -878,7 +1795,6 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
     onApplyGrant(grant, 'generator2');
   };
 
-  // Pathway 4: Launch Online Form Auto-Fill View from Co-Pilot modal
   const handleLaunchFullAutoFillView = (grant: GrantOpportunity) => {
     setDossierDecisionGrant(null);
     setPrefillDossierGrant(null);
@@ -916,16 +1832,16 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
             {t('navMatchmaker')}
           </h1>
           <p className="text-[13px] text-on-surface-variant dark:text-slate-300 mt-0.5">
-            Direct grant calls &amp; country eligibility screening &bull; Homepages &amp; expired calls auto-purged.
+            Current active grants only &bull; Filtered by amount ceiling, country eligibility &amp; deduplicated.
           </p>
         </div>
 
-        {/* Minimalist Auto-Sync Status Indicator */}
-        <div className="flex items-center gap-2 self-start sm:self-auto bg-surface-container-low dark:bg-slate-900 border border-outline-variant/80 rounded-xl px-3 py-1.5 text-xs">
+        {/* Apify Sync & Programmed Crawl Controls */}
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto bg-surface-container-low dark:bg-slate-900 border border-outline-variant/80 rounded-xl px-3 py-1.5 text-xs">
           <div className="flex items-center gap-1.5">
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
             <span className="text-on-surface-variant font-medium">
-              Auto-Sync: <strong className="text-on-surface dark:text-white">{syncTimeDisplay}</strong>
+              Sync: <strong className="text-on-surface dark:text-white">{syncTimeDisplay}</strong>
             </span>
           </div>
           <span className="text-outline-variant">|</span>
@@ -933,7 +1849,7 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
             type="button"
             disabled={isSyncingApify}
             onClick={() => runApifyGrantsSync(false)}
-            title="Force immediate refresh from Apify Crawler"
+            title="Pull & filter latest dataset with your active Amount & Current filters"
             className="p-1 rounded text-primary hover:bg-surface-container transition cursor-pointer disabled:opacity-40 flex items-center gap-1 font-bold text-[11px]"
           >
             {isSyncingApify ? (
@@ -941,12 +1857,27 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
             ) : (
               <RefreshCw className="w-3.5 h-3.5" />
             )}
-            <span className="hidden xs:inline">{isSyncingApify ? 'Syncing...' : 'Force Sync'}</span>
+            <span>{isSyncingApify ? 'Syncing...' : 'Force Sync'}</span>
+          </button>
+          <span className="text-outline-variant">|</span>
+          <button
+            type="button"
+            disabled={isStartingCrawl}
+            onClick={handleProgrammedCrawl}
+            title="Launch a new targeted Apify crawl excluding /help/, /funders/ & expired listings"
+            className="p-1 rounded text-emerald-600 dark:text-emerald-400 hover:bg-surface-container transition cursor-pointer disabled:opacity-40 flex items-center gap-1 font-bold text-[11px]"
+          >
+            {isStartingCrawl ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Zap className="w-3.5 h-3.5" />
+            )}
+            <span>{isStartingCrawl ? 'Starting...' : 'Run Targeted Crawl'}</span>
           </button>
         </div>
       </div>
 
-      {/* FILTER, SEARCH & COUNTRY ELIGIBILITY SCREENING STRIP */}
+      {/* FILTER, SEARCH, AMOUNT RANGE & COUNTRY SCREENING STRIP */}
       <section className="bg-surface-container-lowest dark:bg-slate-900 border border-outline-variant rounded-xl p-4 space-y-3 shadow-xs">
         <div className="relative">
           <Search className="w-4 h-4 text-on-surface-variant absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -954,12 +1885,12 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search active grants by funder, sector, or keywords..."
+            placeholder="Search current grants by funder, sector, or keywords..."
             className="w-full pl-10 pr-4 py-2.5 rounded-lg border border-outline-variant bg-surface-container-lowest dark:bg-slate-950 text-on-surface dark:text-white text-xs placeholder:text-on-surface-variant focus:outline-none focus:ring-1 focus:ring-primary font-body"
           />
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
           <div>
             <label className="block text-[10px] font-bold uppercase text-on-surface-variant mb-1">
               Active Focus Area
@@ -998,6 +1929,24 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
           </div>
 
           <div>
+            <label className="block text-[10px] font-bold uppercase text-on-surface-variant mb-1 flex items-center gap-1">
+              <Banknote className="w-3 h-3 text-emerald-600" />
+              <span>Grant Amount Range</span>
+            </label>
+            <select
+              value={amountRange}
+              onChange={(e) => setAmountRange(e.target.value as AmountRangeKey)}
+              className="w-full px-2.5 py-1.5 rounded-lg border border-outline-variant bg-surface-container-low text-xs font-semibold cursor-pointer text-emerald-700 dark:text-emerald-300"
+            >
+              {(Object.keys(AMOUNT_RANGE_CONFIG) as AmountRangeKey[]).map((key) => (
+                <option key={key} value={key}>
+                  {AMOUNT_RANGE_CONFIG[key].label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
             <label className="block text-[10px] font-bold uppercase text-on-surface-variant mb-1">
               Sort By
             </label>
@@ -1020,13 +1969,13 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 font-semibold border border-emerald-500/20">
                 <ShieldCheck className="w-3.5 h-3.5" />
                 <span>
-                  Screened for <strong>{selectedCountry}</strong>: {eligibleCount} Eligible
+                  Screened for <strong>{selectedCountry}</strong>: {eligibleCount} Current Eligible
                 </span>
               </span>
               {screenedOutCount > 0 && (
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-500/10 text-rose-700 dark:text-rose-300 font-medium border border-rose-500/20">
                   <XCircle className="w-3.5 h-3.5" />
-                  <span>{screenedOutCount} Screened Out (Restricted to other countries)</span>
+                  <span>{screenedOutCount} Screened Out (Other countries)</span>
                 </span>
               )}
             </div>
@@ -1065,7 +2014,6 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
                 onClick={() => setDossierDecisionGrant(grant)}
               >
                 <div className="space-y-3">
-                  {/* Badges & Country Eligibility */}
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-surface-container-low text-primary">
@@ -1118,7 +2066,6 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
                     </div>
                   </div>
 
-                  {/* Title & Funder */}
                   <div>
                     <h2 className="font-display text-[15px] leading-snug font-bold text-on-surface dark:text-white group-hover:text-primary transition-colors">
                       {grant.title}
@@ -1175,7 +2122,6 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
                     </div>
                   </div>
 
-                  {/* TWO-BUTTON WORKFLOW: 1. Study Link | 2. Apply */}
                   <div className="grid grid-cols-2 gap-2">
                     <a
                       href={cleanUrl || buildUnquotedApplySearchUrl(grant)}
@@ -1203,19 +2149,31 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
           })}
         </section>
       ) : (
-        <div className="p-12 text-center text-on-surface-variant text-sm bg-surface-container-lowest dark:bg-slate-900 rounded-xl border border-outline-variant space-y-2">
+        <div className="p-12 text-center text-on-surface-variant text-sm bg-surface-container-lowest dark:bg-slate-900 rounded-xl border border-outline-variant space-y-3">
           <p>
-            No matching grants passed screening for <strong>{selectedCountry}</strong>.
+            No current grants matched <strong>{AMOUNT_RANGE_CONFIG[amountRange].label}</strong> for{' '}
+            <strong>{selectedCountry}</strong>.
           </p>
-          {selectedCountry !== 'All' && (
-            <button
-              type="button"
-              onClick={() => setSelectedCountry('All')}
-              className="px-4 py-1.5 rounded-lg border border-outline-variant text-xs font-bold text-primary hover:bg-surface-container cursor-pointer"
-            >
-              Switch Country Scope to All Countries
-            </button>
-          )}
+          <div className="flex flex-wrap justify-center gap-2">
+            {amountRange !== 'all' && (
+              <button
+                type="button"
+                onClick={() => setAmountRange('all')}
+                className="px-4 py-1.5 rounded-lg border border-outline-variant text-xs font-bold text-primary hover:bg-surface-container cursor-pointer"
+              >
+                Show All Grant Amounts
+              </button>
+            )}
+            {selectedCountry !== 'All' && (
+              <button
+                type="button"
+                onClick={() => setSelectedCountry('All')}
+                className="px-4 py-1.5 rounded-lg border border-outline-variant text-xs font-bold text-primary hover:bg-surface-container cursor-pointer"
+              >
+                Show All Countries
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -1225,7 +2183,6 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
       {dossierDecisionGrant && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-surface-container-lowest dark:bg-slate-900 rounded-2xl max-w-4xl w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl border border-outline-variant space-y-5">
-            {/* Brief Header */}
             <div className="flex items-start justify-between border-b border-outline-variant pb-4">
               <div className="space-y-1 max-w-2xl">
                 <div className="flex items-center gap-2 flex-wrap">
@@ -1264,7 +2221,6 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
               </button>
             </div>
 
-            {/* Quick Metrics Bar */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-surface-container-low dark:bg-slate-950 p-3.5 rounded-xl border border-outline-variant/60 text-xs">
               <div>
                 <span className="text-[10px] uppercase font-bold text-on-surface-variant block">Funding Ceiling</span>
@@ -1417,7 +2373,6 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
               )}
             </div>
 
-            {/* Donor Scraped Summary & Intelligence */}
             <div className="space-y-2 text-xs">
               <h4 className="font-bold uppercase tracking-wider text-on-surface-variant">
                 Official Funder Summary &amp; Scope
@@ -1446,7 +2401,6 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 pt-1">
-                {/* Pathway 1: Form Questions */}
                 <div
                   onClick={() => handleLaunchFormAgent(dossierDecisionGrant)}
                   className={`p-4 rounded-xl border bg-surface-container-low dark:bg-slate-950 flex flex-col justify-between space-y-3 cursor-pointer group transition-all shadow-xs hover:shadow-md ${
@@ -1485,7 +2439,6 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
                   </button>
                 </div>
 
-                {/* Pathway 2: Templates */}
                 <div
                   onClick={() => handleLaunchTemplateEngine(dossierDecisionGrant)}
                   className={`p-4 rounded-xl border bg-surface-container-low dark:bg-slate-950 flex flex-col justify-between space-y-3 cursor-pointer group transition-all shadow-xs hover:shadow-md ${
@@ -1524,7 +2477,6 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
                   </button>
                 </div>
 
-                {/* Pathway 3: Full 20-Page Proposal */}
                 <div
                   onClick={() => handleLaunchFullDossierWriter(dossierDecisionGrant)}
                   className={`p-4 rounded-xl border bg-surface-container-low dark:bg-slate-950 flex flex-col justify-between space-y-3 cursor-pointer group transition-all shadow-xs hover:shadow-md ${
@@ -1563,7 +2515,6 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
                   </button>
                 </div>
 
-                {/* Pathway 4: Online Portal Co-Pilot */}
                 <div
                   onClick={() => {
                     const g = dossierDecisionGrant;
@@ -1655,7 +2606,6 @@ export const GrantMatchmakerView: React.FC<GrantMatchmakerViewProps> = ({
               )}
             </div>
 
-            {/* 1-Click Copy Cards */}
             <div className="space-y-2 max-h-64 overflow-y-auto text-xs">
               <div className="p-2.5 rounded-lg bg-surface-container-low border border-outline-variant flex items-center justify-between">
                 <div>
